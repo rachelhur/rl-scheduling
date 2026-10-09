@@ -9,6 +9,7 @@ import gc
 import pickle
 from pathlib import Path
 
+from skyway.data_quality.teff import airmass
 from skyway.ephemerides import ephemerides
 from skyway.ephemerides.time_utils import unix_to_datetime
 from skyway.configs.constants import *
@@ -246,6 +247,7 @@ class OfflineRunner:
         night_idx = 0
         current_night_key = f'night-{night_idx}'
         night_label = info['night_label']
+        night_labels = {current_night_key: night_label}
 
         i = 0
         last_bin_idx = ZENITH_BIN_NUM
@@ -302,8 +304,12 @@ class OfflineRunner:
 
                 rec = info['step_record']
                 if is_real_obs and rec is not None:
+                    t_start = float(rec['t_start'])
+                    exptime = float(self.lookups.fidfilt_exptime[int(rec['field_id']), int(rec['filter_idx'])])
                     steps.setdefault(current_night_key, []).append(
-                        {'dead_time': float(rec['dead_time']), 'teff_pred': float(rec.get('teff_pred', np.nan))}
+                        {'dead_time': float(rec['dead_time']), 'teff_pred': float(rec.get('teff_pred', np.nan)),
+                         'field_id': int(rec['field_id']), 'filter_idx': int(rec['filter_idx']),
+                         't_start': t_start, 't_end': t_start + exptime}
                     )
                 running_reward += reward
                 last_bin_idx = bin_idx
@@ -321,6 +327,7 @@ class OfflineRunner:
                     night_idx = info.get('night_idx')
                     current_night_key = f'night-{night_idx}'
                     night_label = info['night_label']
+                    night_labels[current_night_key] = night_label
 
                 i += 1
                 pbar.update(1)
@@ -344,6 +351,7 @@ class OfflineRunner:
 
         rollout_info = self._construct_diagnostics(running_reward, manifest, dispersion, steps)
         self._write_diagnostics_to_file(rollout_info)
+        self._log_summary(steps, night_labels, info['survey_progress_tracker'])
         return rollout_info
 
     @staticmethod
@@ -391,3 +399,68 @@ class OfflineRunner:
         with open(self.paths.rollout_info, 'wb') as handle:
             pickle.dump(rollout_info, handle)
             logger.info(f'Rollout info saved to {self.paths.rollout_info}')
+
+
+    def _log_summary(self, steps: dict, night_labels: dict, tracker) -> None:
+        """Log a per-night table of the schedule and the start time that continues it.
+
+        Parameters
+        ----------
+        steps : dict
+            Night key -> per-exposure records with field_id, filter_idx, t_start, t_end, dead_time.
+        night_labels : dict
+            Night key -> night label.
+        tracker : SurveyProgressTracker
+            Survey progress at the end of the rollout.
+        """
+        fmt = '%Y-%m-%dT%H:%M:%S'
+        ra, dec = self.lookups.fields['ra'].to_numpy(), self.lookups.fields['dec'].to_numpy()
+        rows = []
+        for key, label in night_labels.items():
+            recs = pd.DataFrame(steps.get(key, []))
+            if recs.empty:
+                rows.append({'night': label, 'start (UTC)': '-', 'end (UTC)': '-', 'exposures': 0,
+                             'by filter': '-', 'fields': 0, 'airmass med/max': '-', 'dead time (min)': 0.0})
+                continue
+            el = np.array([ephemerides.equatorial_to_topographic(ra[f], dec[f], time=t)[1]
+                           for f, t in zip(recs['field_id'], recs['t_start'])])
+            X = airmass(el)
+            filters = recs['filter_idx'].map(self.lookups.survey.idx2filter).value_counts().sort_index()
+            rows.append({
+                'night': label,
+                'start (UTC)': unix_to_datetime(recs['t_start'].min()).strftime(fmt),
+                'end (UTC)': unix_to_datetime(recs['t_end'].max()).strftime(fmt),
+                'exposures': len(recs),
+                'by filter': ' '.join(f'{b}:{n}' for b, n in filters.items()),
+                'fields': recs['field_id'].nunique(),
+                'airmass med/max': f'{np.median(X):.2f}/{X.max():.2f}',
+                'dead time (min)': round(recs['dead_time'].sum() / 60, 1),
+            })
+        table = self._boxed_table(pd.DataFrame(rows))
+        remaining = int(np.clip(tracker.target_counts - tracker.raw_counts, 0, None).sum())
+        last_end = max((r['t_end'] for recs in steps.values() for r in recs), default=None)
+        lines = [f'Schedule summary ({len(self.lookups.fields)} fields in the list):', table,
+                 f'Target exposures remaining: {remaining}']
+        if last_end is not None:
+            lines.append(f'Continue with: --start_time {unix_to_datetime(last_end).strftime(fmt)}')
+        logger.info('\n'.join(lines))
+
+    @staticmethod
+    def _boxed_table(df: pd.DataFrame) -> str:
+        """Render a DataFrame as a text table with ASCII borders.
+
+        Parameters
+        ----------
+        df : pd.DataFrame
+            Table to render; values are shown with str().
+
+        Returns
+        -------
+        str
+            Table with a border line above and below the header and below the last row.
+        """
+        cells = [list(map(str, df.columns))] + [list(map(str, row)) for row in df.itertuples(index=False)]
+        widths = [max(len(row[j]) for row in cells) for j in range(len(df.columns))]
+        border = '+' + '+'.join('-' * (w + 2) for w in widths) + '+'
+        lines = [' '.join(['|'] + [f'{c:<{w}} |' for c, w in zip(row, widths)]) for row in cells]
+        return '\n'.join([border, lines[0], border, *lines[1:], border])
