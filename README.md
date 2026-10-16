@@ -77,7 +77,6 @@ run-offline-scheduler \
     --program <program>
 ```
 
-
 #### Scheduling an exact time window
 
 Instead of `-d`, give `--start_time` and/or `--stop_time` as a date and time in UTC. For example, 01:30 to 06:00 UTC on
@@ -100,14 +99,13 @@ Accepted formats (every example below means the same moment):
   that shows that night's sunset and sunrise.
 - It cannot be combined with `-d`. Output files are named `<evening date>-window`, e.g. `nights/2026-11-03-window.csv`.
 
-
 #### Pre-trained Models
 
 Three trained models ship with the package; choose one with `-m`:
 
 | `-m` | Model | Approximate behavior |
-|---|---| --- |
-| `cql_field` (default) | Field-level conservative Q-learning (CQL) | --|
+| --- | --- | --- |
+| `cql_field` (default) | Field-level conservative Q-learning (CQL) | -- |
 | `bc_field` | Field-level behavior cloning | -- |
 | `bc_v1_nside32` | Behavior cloning that picks HEALPix sky bins (nside 32), then the best field inside the chosen bin. | -- |
 
@@ -126,8 +124,7 @@ Three trained models ship with the package; choose one with `-m`:
 | `-s/--save_observing_script` | off | Write SISPI files; requires `--propid` and `--program`. |
 | `--save_movie` | off | Per-night movie in `plots/`. |
 | `-f/--overwrite` | off | Replace the results of an earlier run in `-o` (see below). |
-| `-l/--logging_level` | info | `debug` also logs every run argument. |
-
+| `-l/--logging_level` | info | Options: info, debug, warning |
 
 If `-o` already holds results from an earlier run, the scheduler refuses to start. Pass `--overwrite` to replace them
 (this deletes the earlier `nights/`, `observing_scripts/`, `plots/` and `rollout_info.pkl`; `lookups/` is kept), or
@@ -150,7 +147,7 @@ runs/2026-11-03/
 ```
 
 The log prints how many exposures each night got. A night where none of your fields is observable (below the
-airmass limit while the Sun is down) gets a warning and no files.
+airmass limit while the Sun is down) outputs a warning and no files.
 
-Before handing a script to the observers, check each night's exposure count in the log, and that `propid` and
+Before using the observing script, check each night's exposure count in the log, and that `propid` and
 `program` in the SISPI file are the real values.
