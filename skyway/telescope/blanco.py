@@ -101,7 +101,7 @@ class _BlancoConstraints(ConstraintSet):
 
 
 # Official NOIRLab Horizon Limits for the Blanco 4m telescope.
-# One-sided table of (Hour Angle in decimal hours, max Declination in degrees);
+# Hour Angle in decimal hours, max Declination in degrees;
 # EquatorialLimit mirrors it about HA=0 to form the full envelope.
 # https://noirlab.edu/science/images/horizonlimits
 _BLANCO_OPERATION_RANGE = np.array([
