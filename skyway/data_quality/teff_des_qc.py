@@ -47,7 +47,9 @@ __all__ = [
 # quadrature. From season 2015 on, qc_sky tracks the DES-DM teff column as a
 # true delta-magnitude out to 3 mag (measured -0.480, -0.673, -0.855 dex against
 # a predicted -0.468, -0.660, -0.832 in the 1.0-1.5, 1.5-2.0 and 2.0-3.0 bins),
-# so the ceiling only has to reject nonsense.
+# so the ceiling only has to reject nonsense. Values of 3-6 mag are real moonlit
+# and twilight skies (the skybright model predicts them bright too); above 6 mag
+# only a handful of sentinel values such as 99 remain.
 _QC_FWHM_LIMITS = (tp._INSTRUMENT_FWHM, 5.0 * units.arcsec)
 _QC_SKY_LIMITS = (-1.0, 3.0)
 _QC_CLOUD_LIMITS = (-1.0, 5.0)
