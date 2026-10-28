@@ -492,6 +492,18 @@ class TestSiteConditionsTimelineOnRealSeason(unittest.TestCase):
             observed = conditions.observed(t, np.zeros(n), np.zeros(n), np.full(n, np.pi / 2), ["i"] * n)
             self.assertTrue(np.isfinite(observed.qc_fwhm).all(), night)
 
+    def test_gap_kind_shares_of_dark_time_on_des_nights_fall_in_audit_ranges(self):
+        """Audit (ticket 19), DES nights: exposure gaps 13%, QC gaps 3.5% of dark time; +-5 percentage points."""
+        is_des = self.d["propid"].astype(str).str.strip() == "2012B-0001"
+        des_nights = pd.to_datetime(self.d.loc[is_des & (self.d["exptime"] > 0), "night"]).unique()
+        sun_el_limit = self.timeline.metadata["sun_el_limit"]
+        dark = sum(dawn - dusk for dusk, dawn in (get_night_boundaries(n.date(), sun_el_limit) for n in des_nights))
+        gaps = pd.concat([self.timeline.night(night).gaps for night in des_nights])
+        share = (gaps["end"] - gaps["start"]).groupby(gaps["kind"]).sum() / dark
+
+        self.assertTrue(0.08 <= share["exposure"] <= 0.18, share["exposure"])
+        self.assertTrue(0.0 <= share["qc"] <= 0.085, share["qc"])
+
 
 if __name__ == "__main__":
     unittest.main()
