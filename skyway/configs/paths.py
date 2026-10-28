@@ -78,6 +78,10 @@ class WorkspacePaths:
     def des_fits(self) -> Path:
         return self.des_data / "fits" / "decam-exposures-20251211.fits"
 
+    @property
+    def site_conditions(self) -> Path:
+        return self.des_data / "site_conditions" / "site_conditions.npz"
+
 
 def workspace() -> WorkspacePaths:
     """Layout of the active workspace, resolved on each call.
