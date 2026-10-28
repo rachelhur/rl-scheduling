@@ -7,14 +7,19 @@ dependence removed, then writes them to one file:
     sky_res = qc_sky - modelled_sky_excess(t, ra, dec, band)
     cloud_c = qc_cloud - k_b (X - 1),    measured attenuation - clean-air extinction
 
+The file also holds the night's gaps. There are two types of gaps:
+    (1) exposure gaps (no on-sky exposure) or
+    (2) quality-control (QC) gaps (on-sky exposures but no qc measurements).
+
 The loaded timeline re-projects them to the observed conditions (qc_fwhm, qc_sky, qc_cloud) of any
 exposure at time t, pointing (ra, dec, el), and band b, and evaluates the DES-DM teff of those.
+Interpolation stays inside the segments between skipped gaps.
 """
 
 import json
 from datetime import date
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import Callable, Literal, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -22,9 +27,11 @@ from numpy.typing import ArrayLike
 from pydantic import BaseModel
 
 from skyway.configs.constants import ZENITH_EL
+from skyway.data.features.glob_features import get_night_boundaries
 from skyway.data_quality import teff as tp
 from skyway.data_quality.seeing import _DECAM_FWHM, convert_seeing
 from skyway.data_quality.teff_des_qc import (
+    _QC_SKY_EPOCH_START,
     fiducial_fwhm,
     measured_attenuation,
     modelled_sky_excess,
@@ -32,11 +39,14 @@ from skyway.data_quality.teff_des_qc import (
 )
 from skyway.ephemerides.ephemerides import equatorial_to_galactic
 from skyway.math import units
+from skyway.survey.profiles import DES
 
 __all__ = [
     "build_site_conditions",
+    "SiteConditionsTables",
     "SiteConditionsConfig",
     "INTERPOLATORS",
+    "QC_GAP_RULES",
     "ObservedConditions",
     "NightConditions",
     "SiteConditionsTimeline",
@@ -48,18 +58,124 @@ _BANDS = ["g", "r", "i", "z", "Y"]
 _MIN_ABS_B = 5.0 * units.deg
 
 
+class SiteConditionsTables(NamedTuple):
+    """
+    Tables written to the timeline file.
+
+    Parameters
+    ----------
+    measurements : pd.DataFrame
+        One row per measurement: 'expnum', 'night', 't_mid' (exposure midpoint, Unix s), 'band',
+        'seeing' (radians), 'sky_res' (mag), 'cloud_c' (mag).
+    gaps : pd.DataFrame
+        One row per gap: 'night', 'start' and 'end' (Unix s), 'kind' ('exposure' or 'qc'), and
+        'position' ('head', 'interior', 'tail', or 'whole').
+    """
+
+    measurements: pd.DataFrame
+    gaps: pd.DataFrame
+
+
+def _split_gap(g0: float, g1: float, start: np.ndarray, end: np.ndarray,
+               gap_threshold: float) -> list[tuple[float, float, str]]:
+    """
+    Split one gap into exposure-gap and QC-gap spans.
+
+    Dead stretches longer than gap_threshold between the on-sky exposures inside the gap are
+    exposure gaps; the spans between them are QC gaps.
+
+    Parameters
+    ----------
+    g0, g1 : float
+        Gap bounds (Unix s).
+    start, end : np.ndarray
+        Start and end of the night's on-sky exposures that are not kept measurements (Unix s).
+    gap_threshold : float
+        Shortest dead stretch that is an exposure gap (in s).
+
+    Returns
+    -------
+    list of (float, float, str)
+        (start, end, kind) of each span, in time order, covering [g0, g1].
+    """
+    inside = (end > g0) & (start < g1)
+    order = np.argsort(start[inside])
+    e0 = np.clip(start[inside][order], g0, g1) # exposure start time
+    e1 = np.maximum.accumulate(np.clip(end[inside][order], g0, g1))
+    dead0, dead1 = np.insert(e1, 0, g0), np.append(e0, g1)
+    is_dead = dead1 - dead0 > gap_threshold
+
+    spans, t = [], g0
+    for a, b in zip(dead0[is_dead], dead1[is_dead]):
+        if a > t:
+            spans.append((t, a, "qc"))
+        spans.append((a, b, "exposure"))
+        t = b
+    if t < g1:
+        spans.append((t, g1, "qc"))
+    return spans
+
+
+def _find_gaps(on_sky: pd.DataFrame, kept: np.ndarray, gap_threshold: float,
+               sun_el_limit: float) -> pd.DataFrame:
+    """
+    Find each night's gaps longer than gap_threshold between kept measurements.
+
+    A gap runs from a kept exposure's end to the next kept exposure's start, or from or to the
+    night's bound, the time the sun crosses sun_el_limit.
+
+    Parameters
+    ----------
+    on_sky : pd.DataFrame
+        On-sky exposures, with 'night', 'timestamp' (start, Unix s), and 'exptime' (s).
+    kept : np.ndarray of bool
+        Whether each on-sky exposure is a kept measurement.
+    gap_threshold : float
+        Shortest gap (in s).
+    sun_el_limit : float
+        Sun elevation of the night's bounds (in degrees).
+
+    Returns
+    -------
+    pd.DataFrame
+        Gap table: 'night', 'start', 'end', 'kind', 'position'.
+    """
+    on_sky = on_sky.assign(night=pd.to_datetime(on_sky["night"]), kept=kept,
+                           start=on_sky["timestamp"].to_numpy(dtype=float),
+                           end=on_sky["timestamp"].to_numpy(dtype=float) + on_sky["exptime"].to_numpy(dtype=float))
+    rows = []
+    for night, nd in on_sky.groupby("night"):
+        dusk, dawn = get_night_boundaries(night.date(), sun_el_limit)
+        k = nd[nd["kept"]].sort_values("start")
+        g1 = np.append(np.clip(k["start"].to_numpy(), dusk, dawn), dawn)
+        g0 = np.maximum.accumulate(np.insert(np.clip(k["end"].to_numpy(), dusk, dawn), 0, dusk))
+        others = nd[~nd["kept"]]
+        for a, b in zip(g0[g1 - g0 > gap_threshold], g1[g1 - g0 > gap_threshold]):
+            position = {(True, True): "whole", (True, False): "head", (False, True): "tail",
+                        (False, False): "interior"}[(a == dusk, b == dawn)]
+            rows += [(night, s, e, kind, position) for s, e, kind in _split_gap(
+                a, b, others["start"].to_numpy(), others["end"].to_numpy(), gap_threshold)]
+    gaps = pd.DataFrame(rows, columns=["night", "start", "end", "kind", "position"])
+    return gaps.astype({"night": "datetime64[ns]", "start": float, "end": float})
+
+
 def build_site_conditions(
     df: pd.DataFrame,
     path: str | Path,
     source_fits: str = "",
     instrument_fwhm: float = _DECAM_FWHM,
     config_path: str | Path | None = None,
-) -> pd.DataFrame:
+    gap_threshold: float = 30.0 * 60.0,
+    sun_el_limit: float = DES.sun_el_limit,
+) -> SiteConditionsTables:
     """
-    Convert exposures to site-conditions measurements and write them to the timeline file.
+    Convert exposures to site-conditions measurements, find the gaps between them, and write both
+    to the timeline file.
 
     Keeps exposures that pass valid_qc (early epoch excluded), are in grizY, lie at |b| >= 5 deg,
-    and have qc_fwhm above instrument_fwhm, so that the seeing conversion is defined.
+    and have qc_fwhm above instrument_fwhm, so that the seeing conversion is defined. Every other
+    on-sky exposure (exptime > 0) from the early epoch's end on counts as an on-sky exposure inside
+    a gap.
 
     Parameters
     ----------
@@ -77,13 +193,19 @@ def build_site_conditions(
     config_path : str or Path, optional
         Sky brightness configuration file holding the sky model and k_b. Defaults to
         'decam_sky.conf'.
+    gap_threshold : float
+        Shortest gap, and shortest dead stretch inside a gap that is an exposure gap (in s).
+    sun_el_limit : float
+        Sun elevation of the night's bounds (in degrees). Defaults to the DES survey profile's
+        sun limit.
 
     Returns
     -------
-    pd.DataFrame
-        Measurements table, one row per measurement: 'expnum', 'night', 't' (exposure midpoint,
-        Unix s), 'band', 'seeing' (radians), 'sky_res' (mag), 'cloud_c' (mag).
+    SiteConditionsTables
+        The measurements table and the gap table.
     """
+    on_sky = df[(df["exptime"].to_numpy(dtype=float) > 0)
+                & (pd.to_datetime(df["night"]).to_numpy() >= np.datetime64(_QC_SKY_EPOCH_START))]
     band = df["filter"].astype(str)
     ra = df["ra"].to_numpy(dtype=float) * units.deg
     dec = df["dec"].to_numpy(dtype=float) * units.deg
@@ -92,36 +214,40 @@ def build_site_conditions(
     df, band, ra, dec = df[keep], band[keep], ra[keep], dec[keep]
 
     el = ZENITH_EL - df["zd"].to_numpy(dtype=float) * units.deg
-    t = df["timestamp"].to_numpy(dtype=float) + df["exptime"].to_numpy(dtype=float) / 2 # XXX
+    t_mid = df["timestamp"].to_numpy(dtype=float) + df["exptime"].to_numpy(dtype=float) / 2
     k_b = {b: tp.extinction_coefficient(b, config_path) for b in _BANDS}
 
     measurements = pd.DataFrame({
         "expnum": df["expnum"].to_numpy(dtype=np.int64),
         "night": pd.to_datetime(df["night"]).to_numpy(), # .astype("datetime64[D]"),
-        "timestamp": t,
+        "t_mid": t_mid,
         "band": band,
         "seeing": convert_seeing(
             df["qc_fwhm"].to_numpy(dtype=float) * units.arcsec, to_band="i", to_el=ZENITH_EL,
             to_instrument=0.0, from_band=band, from_el=el, from_instrument=instrument_fwhm,
         ),
-        "sky_res": df["qc_sky"].to_numpy(dtype=float) - modelled_sky_excess(t, ra, dec, band, config_path),
+        "sky_res": df["qc_sky"].to_numpy(dtype=float) - modelled_sky_excess(t_mid, ra, dec, band, config_path),
         "cloud_c": df["qc_cloud"].to_numpy(dtype=float) - tp._per_band(k_b, band) * (tp.airmass(el) - 1.0),
     })
-    measurements = measurements[np.isfinite(measurements["seeing"])].sort_values("timestamp", ignore_index=True)
+    measurements = measurements[np.isfinite(measurements["seeing"])].sort_values("t_mid", ignore_index=True)
+    gaps = _find_gaps(on_sky, on_sky["expnum"].isin(measurements["expnum"]).to_numpy(), gap_threshold, sun_el_limit)
 
     metadata = {
         "build_date": date.today().isoformat(),
         "source_fits": source_fits,
         "instrument_fwhm": instrument_fwhm,
         "k_b": k_b,
+        "gap_threshold": gap_threshold,
+        "sun_el_limit": sun_el_limit,
     }
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     np.savez(
         path,
         metadata=np.array(json.dumps(metadata)),
         measurements=measurements.to_records(index=False, column_dtypes={"band": "U1"}),
+        gaps=gaps.to_records(index=False, column_dtypes={"kind": "U8", "position": "U8"}),
     )
-    return measurements
+    return SiteConditionsTables(measurements, gaps)
 
 
 def linear_interpolator(t_meas: np.ndarray, v_meas: np.ndarray, t_query: np.ndarray) -> np.ndarray:
@@ -149,6 +275,27 @@ def linear_interpolator(t_meas: np.ndarray, v_meas: np.ndarray, t_query: np.ndar
 INTERPOLATORS = {"linear": linear_interpolator}
 
 
+def skip_every_qc_gap(gap: tuple) -> Literal["skip", "bridge"]:
+    """
+    Skip every QC gap.
+
+    Parameters
+    ----------
+    gap : tuple
+        Gap row (from DataFrame.itertuples) with fields night, start, end, kind, and position.
+
+    Returns
+    -------
+    {'skip', 'bridge'}
+        Always 'skip'.
+    """
+    return "skip"
+
+
+# QC-gap rules, (gap row) -> 'skip' | 'bridge', by config name
+QC_GAP_RULES = {"skip": skip_every_qc_gap}
+
+
 class SiteConditionsConfig(BaseModel):
     """
     Source of each truth quantity and the components of the loaded timeline.
@@ -157,6 +304,9 @@ class SiteConditionsConfig(BaseModel):
     ----------
     interpolator : str
         Name in INTERPOLATORS of the pooled interpolator for seeing and cloud.
+    qc_gap_rule : str
+        Name in QC_GAP_RULES of the rule that skips or bridges each QC gap. Exposure gaps are
+        always skipped.
     seeing_source : {'timeline', 'nominal'}
         Interpolate seeing from the timeline, or use nominal_seeing.
     nominal_seeing : float
@@ -172,6 +322,7 @@ class SiteConditionsConfig(BaseModel):
     """
 
     interpolator: str = "linear"
+    qc_gap_rule: str = "skip"
     seeing_source: Literal["timeline", "nominal"] = "timeline"
     nominal_seeing: float = 0.9 * units.arcsec
     sky_source: Literal["nominal"] = "nominal"
@@ -206,20 +357,88 @@ class NightConditions:
     Parameters
     ----------
     measurements : pd.DataFrame
-        The night's rows of the measurements table, sorted by 't'.
+        The night's rows of the measurements table, sorted by 't_mid'.
+    gaps : pd.DataFrame
+        The night's rows of the gap table, sorted by 'start', with the 'decision' ('skip' or
+        'bridge') of each gap.
     metadata : dict
         File metadata, holding the 'instrument_fwhm' and 'k_b' the measurements were built with.
     config : SiteConditionsConfig
         Source of each truth quantity.
+    interpolate : callable
+        Pooled interpolator for seeing and cloud, (t_meas, v_meas, t_query) -> v_query.
+
+    Attributes
+    ----------
+    gaps : pd.DataFrame
+        The night's gaps: 'night', 'start', 'end', 'kind', 'position', and 'decision'.
     """
 
-    def __init__(self, measurements: pd.DataFrame, metadata: dict, config: SiteConditionsConfig):
-        self._t = measurements["timestamp"].to_numpy()
+    def __init__(self, measurements: pd.DataFrame, gaps: pd.DataFrame, metadata: dict,
+                 config: SiteConditionsConfig, interpolate: Callable):
+        self.gaps = gaps.reset_index(drop=True)
+        self._t = measurements["t_mid"].to_numpy()
         self._seeing = measurements["seeing"].to_numpy()
         self._instrument_fwhm = metadata["instrument_fwhm"]
         self._k_b = metadata["k_b"]
         self._config = config
-        self._interpolate = INTERPOLATORS[config.interpolator]
+        self._interpolate = interpolate
+
+        # Skipped spans [start, end)
+        spans = []
+        for g in self.gaps[self.gaps["decision"] == "skip"].itertuples():
+            if spans and spans[-1][1] == g.start:
+                spans[-1][1] = g.end
+            else:
+                spans.append([g.start, g.end])
+        self._skipped = np.array(spans, dtype=float).reshape(-1, 2)
+        self._segment = np.searchsorted(self._skipped[:, 1], self._t, side="right")
+
+    def skip_to(self, t: float) -> float | None:
+        """
+        Time to jump the clock to from t.
+
+        Parameters
+        ----------
+        t : float
+            Time (Unix s).
+
+        Returns
+        -------
+        float or None
+            End of the skipped gap containing t, or None if t is outside every skipped gap.
+        """
+        k = np.searchsorted(self._skipped[:, 1], t, side="right")
+        if k < len(self._skipped) and self._skipped[k, 0] <= t:
+            return float(self._skipped[k, 1])
+        return None
+
+    def _in_segments(self, v_meas: np.ndarray, t: np.ndarray) -> np.ndarray:
+        """
+        Interpolate measured values using only the measurements of each query's segment.
+
+        A query inside a skipped gap reads the segment before the gap at the gap's start.
+
+        Parameters
+        ----------
+        v_meas : np.ndarray
+            Measured values, one per measurement.
+        t : np.ndarray
+            Query times (Unix s).
+
+        Returns
+        -------
+        np.ndarray
+            Interpolated values, NaN where the segment holds no measurement.
+        """
+        segment = np.searchsorted(self._skipped[:, 1], t, side="right")
+        t = np.minimum(t, np.append(self._skipped[:, 0], np.inf)[segment])
+        v = np.full_like(t, np.nan)
+        for s in np.unique(segment):
+            meas, query = self._segment == s, segment == s
+            if meas.any():
+                v[query] = self._interpolate(self._t[meas], v_meas[meas], t[query])
+        return v
 
     def observed(self, t: ArrayLike, ra: ArrayLike, dec: ArrayLike, el: ArrayLike,
                  band: ArrayLike) -> ObservedConditions:
@@ -247,7 +466,7 @@ class NightConditions:
         band = np.asarray(band)
         cfg = self._config
         if cfg.seeing_source == "timeline":
-            seeing = self._interpolate(self._t, self._seeing, t)
+            seeing = self._in_segments(self._seeing, t)
         else:
             seeing = np.full_like(t, cfg.nominal_seeing)
         qc_fwhm = convert_seeing(seeing, to_band=band, to_el=el, to_instrument=self._instrument_fwhm,
@@ -293,17 +512,26 @@ class SiteConditionsTimeline:
     Parameters
     ----------
     measurements : pd.DataFrame
-        Measurements table, sorted by 't'.
+        Measurements table, sorted by 't_mid'.
+    gaps : pd.DataFrame
+        Gap table, sorted by 'start'.
     metadata : dict
         File metadata.
     config : SiteConditionsConfig
-        Source of each truth quantity.
+        Source of each truth quantity and the components to use.
     """
 
-    def __init__(self, measurements: pd.DataFrame, metadata: dict, config: SiteConditionsConfig):
+    def __init__(self, measurements: pd.DataFrame, gaps: pd.DataFrame, metadata: dict,
+                 config: SiteConditionsConfig):
         self.metadata = metadata
         self._config = config
+        self._interpolate = INTERPOLATORS[config.interpolator]
+        qc_gap_rule = QC_GAP_RULES[config.qc_gap_rule]
+        gaps = gaps.assign(decision=[qc_gap_rule(g) if g.kind == "qc" else "skip"
+                                     for g in gaps.itertuples(index=False)])
         self._by_night = dict(tuple(measurements.groupby("night", sort=False)))
+        self._gaps_by_night = dict(tuple(gaps.sort_values("start").groupby("night", sort=False)))
+        self._no_measurements, self._no_gaps = measurements.iloc[:0], gaps.iloc[:0]
 
     @classmethod
     def load(cls, path: str | Path, config: SiteConditionsConfig | None = None) -> "SiteConditionsTimeline":
@@ -325,7 +553,8 @@ class SiteConditionsTimeline:
         with np.load(path) as f:
             metadata = json.loads(f["metadata"].item())
             measurements = pd.DataFrame(f["measurements"])
-        return cls(measurements, metadata, config or SiteConditionsConfig())
+            gaps = pd.DataFrame(f["gaps"])
+        return cls(measurements, gaps, metadata, config or SiteConditionsConfig())
 
     def night(self, night: str | date | pd.Timestamp) -> NightConditions:
         """
@@ -340,5 +569,15 @@ class SiteConditionsTimeline:
         -------
         NightConditions
             The night's conditions.
+
+        Raises
+        ------
+        KeyError
+            If the night has no on-sky exposure in the timeline.
         """
-        return NightConditions(self._by_night[pd.Timestamp(night)], self.metadata, self._config)
+        night = pd.Timestamp(night)
+        if night not in self._by_night and night not in self._gaps_by_night:
+            raise KeyError(night)
+        return NightConditions(self._by_night.get(night, self._no_measurements),
+                               self._gaps_by_night.get(night, self._no_gaps),
+                               self.metadata, self._config, self._interpolate)

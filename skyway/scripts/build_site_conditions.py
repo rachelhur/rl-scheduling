@@ -38,12 +38,15 @@ def main() -> None:
     night = pd.to_datetime(d["night"])
     in_range = night >= pd.Timestamp(args.start or night.min())
     in_range &= night <= pd.Timestamp(args.end or night.max())
-    measurements = build_site_conditions(d[in_range], args.out_path, source_fits=args.fits_path.name)
+    measurements, gaps = build_site_conditions(d[in_range], args.out_path, source_fits=args.fits_path.name)
 
     logger.info(f"Wrote {args.out_path}")
     logger.info(f"nights: {measurements['night'].nunique()}, measurements: {len(measurements)}")
     for band, n in measurements["band"].value_counts().items():
         logger.info(f"  {band}: {n}")
+    logger.info(f"gaps: {len(gaps)}")
+    for kind, g in gaps.groupby("kind"):
+        logger.info(f"  {kind}: {len(g)}, {(g['end'] - g['start']).sum() / 3600:.1f} h")
 
 
 if __name__ == "__main__":
