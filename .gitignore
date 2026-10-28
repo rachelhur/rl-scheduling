@@ -39,6 +39,11 @@
 
 # Local scratchwork
 /scratch/
+.scratch/
+/.archify/
 
 # Local old saves just in case
 /old/
+
+# Tool caches
+.import_linter_cache/
