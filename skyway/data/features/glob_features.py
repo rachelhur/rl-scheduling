@@ -371,7 +371,7 @@ class GlobalFeatureEngineer:
         if 'lst' in self.base_features:
             _, df['lst_hours'] = calc_lst(df['datetime'].values)
 
-        df['t_night'] = df.groupby('night')['timestamp'].transform(normalize_times, sun_el_limit=-10.0)
+        df['t_night'] = df.groupby('night')['timestamp'].transform(normalize_times, sun_el_limit=self.survey.sun_el_limit)
         return df
 
     def _add_moon_distance(self, df: pd.DataFrame) -> pd.DataFrame:
