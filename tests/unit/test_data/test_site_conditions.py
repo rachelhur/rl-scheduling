@@ -3,18 +3,22 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import ephem
 import numpy as np
 import pandas as pd
 import pytest
 
 from skyway.configs.paths import workspace
+from skyway.data.features.glob_features import get_night_boundaries
 from skyway.data.preprocessing import preprocess_fits
 from skyway.data.site_conditions import (
     INTERPOLATORS,
+    QC_GAP_RULES,
     SiteConditionsConfig,
     SiteConditionsTimeline,
     build_site_conditions,
 )
+from skyway.ephemerides.ephemerides import blanco_observer
 from skyway.math import units
 
 _START = pd.Timestamp("2016-01-10 02:00:00", tz="UTC")
@@ -77,7 +81,7 @@ class TestSiteConditionsTimeline(unittest.TestCase):
         d = _frame(_exposure(0, qc_fwhm=1.0, zd=0.0), _exposure(20, qc_fwhm=1.4, zd=0.0))
         t0 = d["timestamp"].iloc[0] + 45.0
         t1 = d["timestamp"].iloc[1] + 45.0
-        t = np.array([t0 - 600.0, (t0 + t1) / 2, t1 + 600.0])
+        t = np.array([t0 - 45.0, (t0 + t1) / 2, t1 + 600.0])
 
         observed = self._night(d).observed(t, np.zeros(3), np.zeros(3), np.full(3, np.pi / 2), ["i"] * 3)
 
@@ -103,7 +107,7 @@ class TestSiteConditionsTimeline(unittest.TestCase):
             _exposure(0, start=pd.Timestamp("1970-01-01 03:00:00", tz="UTC")),
         )
 
-        measurements = build_site_conditions(d, self.path)
+        measurements = build_site_conditions(d, self.path).measurements
 
         self.assertEqual(list(measurements["expnum"]), [d["expnum"].iloc[0]])
 
@@ -130,21 +134,139 @@ class TestSiteConditionsTimeline(unittest.TestCase):
         np.testing.assert_allclose(observed.qc_fwhm, [1.4 * units.arcsec])
 
 
+def _t(minutes, start=_START):
+    """Unix s at minutes after start."""
+    return (start + pd.Timedelta(minutes=minutes)).timestamp()
+
+
+def _sun_el(t):
+    """Elevation of the sun's upper limb at Blanco at Unix s t (in degrees)."""
+    sun = ephem.Sun(blanco_observer(time=t))
+    return np.degrees(sun.alt + sun.radius)
+
+
+def _rows(gaps, position=None):
+    """Gap rows as (start, end, kind, position) tuples, optionally of one position."""
+    if position is not None:
+        gaps = gaps[gaps["position"] == position]
+    return list(zip(gaps["start"], gaps["end"], gaps["kind"], gaps["position"]))
+
+
+def _exposure_gap_then_qc_gap_frame():
+    """Kept exposures at 0-10, 60-70, and 120-130 min, nothing between 10 and 60, failed qc between 70 and 120."""
+    return _frame(
+        _exposure(0, qc_fwhm=1.0, zd=0.0), _exposure(10, qc_fwhm=1.0, zd=0.0),
+        _exposure(60, qc_fwhm=1.4, zd=0.0), _exposure(70, qc_fwhm=1.4, zd=0.0),
+        *[_exposure(m, qc_fwhm=np.nan, zd=0.0) for m in range(75, 120, 5)],
+        _exposure(120, qc_fwhm=1.8, zd=0.0), _exposure(130, qc_fwhm=1.8, zd=0.0),
+    )
+
+
+class TestSiteConditionsGaps(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self._tmp.name) / "site_conditions.npz"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _night(self, d, config=None, night=_NIGHT):
+        build_site_conditions(d, self.path)
+        return SiteConditionsTimeline.load(self.path, config).night(night)
+
+    def _qc_fwhm(self, night, t):
+        n = len(t)
+        return night.observed(np.asarray(t), np.zeros(n), np.zeros(n), np.full(n, np.pi / 2), ["i"] * n).qc_fwhm
+
+    def test_exposure_gap_and_qc_gap_are_skipped_and_split_the_night(self):
+        d = _exposure_gap_then_qc_gap_frame()
+
+        night = self._night(d)
+
+        interior = night.gaps[night.gaps["position"] == "interior"]
+        self.assertEqual(_rows(interior), [(_t(11.5), _t(60), "exposure", "interior"),
+                                           (_t(71.5), _t(120), "qc", "interior")])
+        self.assertEqual(list(interior["decision"]), ["skip", "skip"])
+        self.assertEqual([night.skip_to(_t(30)), night.skip_to(_t(95)), night.skip_to(_t(65))],
+                         [_t(60), _t(120), None])
+        np.testing.assert_allclose(self._qc_fwhm(night, [_t(30), _t(60), _t(95), _t(120)]),
+                                   np.array([1.0, 1.4, 1.4, 1.8]) * units.arcsec)
+
+    def test_mixed_span_is_split_into_exposure_gap_and_qc_gap_rows(self):
+        d = _frame(_exposure(0), *[_exposure(m, qc_fwhm=np.nan) for m in (40, 45, 50, 55)], _exposure(60))
+
+        night = self._night(d)
+
+        self.assertEqual(_rows(night.gaps, "interior"), [(_t(1.5), _t(40), "exposure", "interior"),
+                                                         (_t(40), _t(60), "qc", "interior")])
+        self.assertEqual(night.skip_to(_t(20)), _t(60))
+
+    def test_head_tail_and_whole_night_gaps_run_to_the_night_bounds(self):
+        next_evening = _START + pd.Timedelta(days=1)
+        d = _frame(_exposure(0), _exposure(10), _exposure(60, qc_fwhm=np.nan, start=next_evening))
+        build_site_conditions(d, self.path)
+        timeline = SiteConditionsTimeline.load(self.path)
+
+        gaps = timeline.night(_NIGHT).gaps
+        (dusk, head_end, *head), (tail_start, dawn, *tail) = _rows(gaps, "head") + _rows(gaps, "tail")
+        self.assertEqual((head_end, *head), (_t(0), "exposure", "head"))
+        self.assertEqual((tail_start, *tail), (_t(11.5), "exposure", "tail"))
+        np.testing.assert_allclose([_sun_el(dusk), _sun_el(dawn)], [-10.5, -10.5], atol=0.05)
+        self.assertLess(dusk, dawn)
+
+        whole = timeline.night("2016-01-10")
+        rows = _rows(whole.gaps)
+        x = _t(60, start=next_evening)
+        self.assertEqual([r[1:] for r in rows[:2]] + [r[:1] + r[2:] for r in rows[2:]],
+                         [(x, "exposure", "whole"), (x + 90.0, "qc", "whole"), (x + 90.0, "exposure", "whole")])
+        np.testing.assert_allclose([_sun_el(rows[0][0]), _sun_el(rows[-1][1])], [-10.5, -10.5], atol=0.05)
+        self.assertEqual(whole.skip_to(x - 600.0), rows[-1][1])
+
+    def test_excluded_exposures_count_inside_a_gap(self):
+        d = _frame(
+            _exposure(0),
+            _exposure(10, ra=115.4, dec=-23.3),
+            _exposure(20, qc_sky=99.0),
+            _exposure(30, band="u"),
+            _exposure(40, qc_fwhm=0.48),
+            _exposure(50, ra=115.4, dec=-23.3),
+            _exposure(60),
+        )
+
+        night = self._night(d)
+
+        self.assertEqual(_rows(night.gaps, "interior"), [(_t(1.5), _t(60), "qc", "interior")])
+
+    def test_qc_gap_rule_is_chosen_by_name_and_a_bridged_gap_is_interpolated_across(self):
+        d = _exposure_gap_then_qc_gap_frame()
+
+        with mock.patch.dict(QC_GAP_RULES, bridge=lambda gap: "bridge"):
+            night = self._night(d, SiteConditionsConfig(qc_gap_rule="bridge"))
+
+        interior = night.gaps[night.gaps["position"] == "interior"]
+        self.assertEqual(list(interior["decision"]), ["skip", "bridge"])
+        self.assertEqual([night.skip_to(_t(30)), night.skip_to(_t(95))], [_t(60), None])
+        np.testing.assert_allclose(self._qc_fwhm(night, [_t(30), _t(95)]),
+                                   np.array([1.0, 1.59262]) * units.arcsec, rtol=1e-5)
+
+
 @pytest.mark.slow
 @unittest.skipUnless(workspace().des_fits.exists(), "workspace DES FITS not available")
 class TestSiteConditionsTimelineOnRealSeason(unittest.TestCase):
-    def test_observed_seeing_at_sampled_kept_exposures_returns_their_qc_fwhm(self):
+    @classmethod
+    def setUpClass(cls):
         d = preprocess_fits(workspace().des_fits)
         night = pd.to_datetime(d["night"])
-        d = d[(night >= "2016-08-01") & (night <= "2017-02-28")]
+        cls.d = d[(night >= "2016-08-01") & (night <= "2017-02-28")]
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "site_conditions.npz"
-            measurements = build_site_conditions(d, path)
-            timeline = SiteConditionsTimeline.load(path)
+            cls.measurements = build_site_conditions(cls.d, path).measurements
+            cls.timeline = SiteConditionsTimeline.load(path)
 
-        sample = d.set_index("expnum").loc[measurements["expnum"].sample(500, random_state=0)]
+    def test_observed_seeing_at_sampled_kept_exposures_returns_their_qc_fwhm(self):
+        sample = self.d.set_index("expnum").loc[self.measurements["expnum"].sample(500, random_state=0)]
         for night, rows in sample.groupby("night"):
-            observed = timeline.night(night).observed(
+            observed = self.timeline.night(night).observed(
                 rows["timestamp"].to_numpy() + rows["exptime"].to_numpy() / 2,
                 rows["ra"].to_numpy(dtype=float) * units.deg,
                 rows["dec"].to_numpy(dtype=float) * units.deg,
@@ -152,6 +274,15 @@ class TestSiteConditionsTimelineOnRealSeason(unittest.TestCase):
                 rows["filter"].astype(str).str.strip().to_numpy(),
             )
             np.testing.assert_allclose(observed.qc_fwhm, rows["qc_fwhm"].to_numpy(dtype=float) * units.arcsec)
+
+    def test_no_query_outside_skipped_gaps_returns_nan(self):
+        for night in pd.to_datetime(self.measurements["night"]).unique():
+            conditions = self.timeline.night(night)
+            dusk, dawn = get_night_boundaries(night.date(), self.timeline.metadata["sun_el_limit"])
+            t = np.array([t for t in np.arange(dusk, dawn, 60.0) if conditions.skip_to(t) is None])
+            n = len(t)
+            observed = conditions.observed(t, np.zeros(n), np.zeros(n), np.full(n, np.pi / 2), ["i"] * n)
+            self.assertTrue(np.isfinite(observed.qc_fwhm).all(), night)
 
 
 if __name__ == "__main__":
