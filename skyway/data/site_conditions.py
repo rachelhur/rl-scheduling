@@ -315,8 +315,8 @@ class SiteConditionsConfig(BaseModel):
         Use nominal_sky as qc_sky.
     nominal_sky : float
         qc_sky used when sky_source is 'nominal' (in mag).
-    cloud_source : {'nominal'}
-        Use nominal_cloud as the cloud c.
+    cloud_source : {'timeline', 'nominal'}
+        Interpolate the cloud c from the timeline, or use nominal_cloud.
     nominal_cloud : float
         Cloud c used when cloud_source is 'nominal' (in mag), re-projected as c + k_b (X - 1).
     """
@@ -327,7 +327,7 @@ class SiteConditionsConfig(BaseModel):
     nominal_seeing: float = 0.9 * units.arcsec
     sky_source: Literal["nominal"] = "nominal"
     nominal_sky: float = 0.0
-    cloud_source: Literal["nominal"] = "nominal"
+    cloud_source: Literal["timeline", "nominal"] = "timeline"
     nominal_cloud: float = 0.0
 
 
@@ -379,6 +379,7 @@ class NightConditions:
         self.gaps = gaps.reset_index(drop=True)
         self._t = measurements["t_mid"].to_numpy()
         self._seeing = measurements["seeing"].to_numpy()
+        self._cloud_c = measurements["cloud_c"].to_numpy()
         self._instrument_fwhm = metadata["instrument_fwhm"]
         self._k_b = metadata["k_b"]
         self._config = config
@@ -472,7 +473,11 @@ class NightConditions:
         qc_fwhm = convert_seeing(seeing, to_band=band, to_el=el, to_instrument=self._instrument_fwhm,
                                  from_band="i", from_el=ZENITH_EL, from_instrument=0.0)
         qc_sky = np.full_like(t, cfg.nominal_sky)
-        qc_cloud = cfg.nominal_cloud + tp._per_band(self._k_b, band) * (tp.airmass(el) - 1.0)
+        if cfg.cloud_source == "timeline":
+            cloud_c = self._in_segments(self._cloud_c, t)
+        else:
+            cloud_c = np.full_like(t, cfg.nominal_cloud)
+        qc_cloud = cloud_c + tp._per_band(self._k_b, band) * (tp.airmass(el) - 1.0)
         return ObservedConditions(qc_fwhm, qc_sky, qc_cloud)
 
     def teff(self, t: ArrayLike, ra: ArrayLike, dec: ArrayLike, el: ArrayLike, band: ArrayLike) -> np.ndarray:

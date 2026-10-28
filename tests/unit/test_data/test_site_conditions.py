@@ -77,6 +77,19 @@ class TestSiteConditionsTimeline(unittest.TestCase):
 
         np.testing.assert_allclose(observed.qc_fwhm, d["qc_fwhm"].to_numpy() * units.arcsec)
 
+    def test_observed_cloud_at_own_exposure_returns_its_qc_cloud(self):
+        d = _frame(
+            _exposure(0, band="g", qc_cloud=0.05, zd=20.0),
+            _exposure(10, band="r", qc_cloud=0.4, zd=45.0),
+            _exposure(20, band="i", qc_cloud=-0.1, zd=10.0),
+            _exposure(30, band="z", qc_cloud=0.9, zd=55.0),
+            _exposure(40, band="Y", qc_cloud=0.2, zd=35.0),
+        )
+
+        observed = self._observed_at_own_exposures(d)
+
+        np.testing.assert_allclose(observed.qc_cloud, d["qc_cloud"].to_numpy())
+
     def test_seeing_is_linear_in_time_between_measurements_and_held_outside(self):
         d = _frame(_exposure(0, qc_fwhm=1.0, zd=0.0), _exposure(20, qc_fwhm=1.4, zd=0.0))
         t0 = d["timestamp"].iloc[0] + 45.0
@@ -94,6 +107,31 @@ class TestSiteConditionsTimeline(unittest.TestCase):
         observed = self._night(d).observed(t, [0.0], [0.0], [40.0 * units.deg], ["g"])
 
         np.testing.assert_allclose(observed.qc_fwhm, [1.34180 * units.arcsec], rtol=1e-5)
+
+    def test_cloud_reprojects_to_higher_airmass_by_k_b_times_airmass_difference(self):
+        d = _frame(_exposure(0, band="z", qc_cloud=0.3, zd=30.0))
+        t = d["timestamp"].to_numpy() + 45.0
+
+        observed = self._night(d).observed(t, [0.0], [0.0], [30.0 * units.deg], ["z"])
+
+        np.testing.assert_allclose(observed.qc_cloud, [0.38394], rtol=1e-5)
+
+    def test_cloud_is_pooled_across_bands(self):
+        d = _frame(_exposure(0, band="g", qc_cloud=0.1, zd=0.0), _exposure(20, band="Y", qc_cloud=0.5, zd=0.0))
+        t = d["timestamp"].to_numpy() + 45.0
+
+        observed = self._night(d).observed(t, [0.0, 0.0], [0.0, 0.0], [np.pi / 2, np.pi / 2], ["z", "r"])
+
+        np.testing.assert_allclose(observed.qc_cloud, [0.1, 0.5])
+
+    def test_teff_is_unchanged_by_cloud_up_to_the_hinge_and_falls_above_it(self):
+        d = _frame(_exposure(0, qc_cloud=0.05, zd=0.0), _exposure(20, qc_cloud=0.15, zd=0.0),
+                   _exposure(40, qc_cloud=0.5, zd=0.0))
+
+        teff = self._night(d).teff(
+            d["timestamp"].to_numpy() + 45.0, np.zeros(3), np.zeros(3), np.full(3, np.pi / 2), ["i"] * 3)
+
+        np.testing.assert_allclose([teff[1] / teff[0], teff[2] / teff[1]], [1.0, 0.57544], rtol=1e-5)
 
     def test_build_keeps_only_valid_grizy_measurements_off_the_plane_from_2013_11_01(self):
         d = _frame(
@@ -119,6 +157,15 @@ class TestSiteConditionsTimeline(unittest.TestCase):
         observed = self._night(d, config).observed(t, [0.0], [0.0], [np.pi / 2], ["i"])
 
         np.testing.assert_allclose(observed.qc_fwhm, [0.86023 * units.arcsec], rtol=1e-5)
+
+    def test_nominal_cloud_returns_its_configured_value_reprojected(self):
+        d = _frame(_exposure(0, qc_cloud=0.9, zd=0.0))
+        config = SiteConditionsConfig(cloud_source="nominal", nominal_cloud=0.25)
+        t = d["timestamp"].to_numpy() + 45.0
+
+        observed = self._night(d, config).observed(t, [0.0], [0.0], [30.0 * units.deg], ["i"])
+
+        np.testing.assert_allclose(observed.qc_cloud, [0.329494], rtol=1e-5)
 
     def test_interpolator_is_chosen_by_name(self):
         def latest(t_meas, v_meas, t_query):
@@ -263,17 +310,25 @@ class TestSiteConditionsTimelineOnRealSeason(unittest.TestCase):
             cls.measurements = build_site_conditions(cls.d, path).measurements
             cls.timeline = SiteConditionsTimeline.load(path)
 
-    def test_observed_seeing_at_sampled_kept_exposures_returns_their_qc_fwhm(self):
+    def _observed_at_sampled_kept_exposures(self):
+        """(rows, observed) per night of a sample of kept exposures, observed at their own inputs."""
         sample = self.d.set_index("expnum").loc[self.measurements["expnum"].sample(500, random_state=0)]
         for night, rows in sample.groupby("night"):
-            observed = self.timeline.night(night).observed(
+            yield rows, self.timeline.night(night).observed(
                 rows["timestamp"].to_numpy() + rows["exptime"].to_numpy() / 2,
                 rows["ra"].to_numpy(dtype=float) * units.deg,
                 rows["dec"].to_numpy(dtype=float) * units.deg,
                 (90.0 - rows["zd"].to_numpy(dtype=float)) * units.deg,
                 rows["filter"].astype(str).str.strip().to_numpy(),
             )
+
+    def test_observed_seeing_at_sampled_kept_exposures_returns_their_qc_fwhm(self):
+        for rows, observed in self._observed_at_sampled_kept_exposures():
             np.testing.assert_allclose(observed.qc_fwhm, rows["qc_fwhm"].to_numpy(dtype=float) * units.arcsec)
+
+    def test_observed_cloud_at_sampled_kept_exposures_returns_their_qc_cloud(self):
+        for rows, observed in self._observed_at_sampled_kept_exposures():
+            np.testing.assert_allclose(observed.qc_cloud, rows["qc_cloud"].to_numpy(dtype=float))
 
     def test_no_query_outside_skipped_gaps_returns_nan(self):
         for night in pd.to_datetime(self.measurements["night"]).unique():
