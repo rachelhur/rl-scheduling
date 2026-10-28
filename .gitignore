@@ -29,11 +29,14 @@
 /.claude/
 **CLAUDE.md
 /.github/*.md
+GLOSSARY.md
+CODING_STANDARDS.md
 
 # Testing
 /.pytest_cache/
+/temp/
 
-# Skyway heavy data 
+# Skyway heavy data
 **/val_dataset_cache.pt
 /data/
 
@@ -47,3 +50,6 @@
 
 # Tool caches
 .import_linter_cache/
+
+# Local config files
+.pre-commit-config.yaml
