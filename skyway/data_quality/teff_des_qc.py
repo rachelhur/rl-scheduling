@@ -51,7 +51,7 @@ __all__ = [
 # and twilight skies (the skybright model predicts them bright too); above 6 mag
 # only a handful of sentinel values such as 99 remain.
 _QC_FWHM_LIMITS = (tp._INSTRUMENT_FWHM, 5.0 * units.arcsec)
-_QC_SKY_LIMITS = (-1.0, 3.0)
+_QC_SKY_LIMITS = (-1.0, 6.0)
 _QC_CLOUD_LIMITS = (-1.0, 5.0)
 
 # First night on which qc_sky is on its final scale. The 37 nights from
