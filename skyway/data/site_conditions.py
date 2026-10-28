@@ -17,8 +17,10 @@ Interpolation stays inside the segments between skipped gaps. Seeing and cloud a
 bands; the sky residual is interpolated per band (PerBandSkyInterpolator) and added to the sky model at the
 target pointing and band.
 
-Known bias, not corrected: the sky residual's spatial term (about 0.023 mag at 1-3 deg, 0.06 mag
-at 10-30 deg) is not modelled.
+Known biases, not corrected:
+    - the sky residual's spatial term (about 0.023 mag at 1-3 deg, 0.06 mag at 10-30 deg) is not
+      modelled.
+    - qc_cloud on clear nights sits about 0.1 mag low from 2013-11 to 2014-09, so cloud_c does too.
 """
 
 import json
