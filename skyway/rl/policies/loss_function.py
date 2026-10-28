@@ -69,7 +69,7 @@ class FilterFocalLoss(nn.Module):
 class SlewDistanceFocalLoss(nn.Module):
     """Focal loss scaled by the physical slew distance the expert took.
 
-    Larger slews → higher loss weight. The `+ 1.0` ensures zero-degree
+    Larger slews -> higher loss weight. The `+ 1.0` ensures zero-degree
     slews still contribute.
     """
     def __init__(self, gamma: float = 2.0, reduction: str = "mean"):

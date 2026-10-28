@@ -298,7 +298,7 @@ class StateNormalizer:
             _scale_columns_inplace(state, m['rel'], None, std)
             rel_stats_out = self._build_stats_dict(self.active_features['rel'], mean, std)
 
-        # 3. Local Z-Score (per-sample std across bins — no global stats stored)
+        # 3. Local Z-Score (per-sample std across bins -- no global stats stored)
         if self.do_local_z and m['local_z'].sum() > 0:
             self._apply_local_z_score(state, m['local_z'], is_torch)
 
@@ -324,7 +324,7 @@ class StateNormalizer:
             _, std = self._extract_stats_arrays(rel_stats_dict, self.active_features['rel'], backend, state)
             _scale_columns_inplace(state, m['rel'], None, std)
 
-        # 3. Local Z-Score (per-sample std across bins — no stored stats needed)
+        # 3. Local Z-Score (per-sample std across bins -- no stored stats needed)
         if self.do_local_z and m['local_z'].sum() > 0:
             self._apply_local_z_score(state, m['local_z'], is_torch)
 

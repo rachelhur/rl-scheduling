@@ -215,7 +215,7 @@ class TransitionDatasetCache:
     curr_compact_idxs: np.ndarray
     next_compact_idxs: np.ndarray
 
-    # Original (local-to-val-df) state indices — needed by DataContainer for
+    # Original (local-to-val-df) state indices -- needed by DataContainer for
     # night-boundary detection and _df.iloc[] access
     current_state_idxs: np.ndarray
     next_state_idxs: np.ndarray
@@ -398,7 +398,7 @@ class TransitionDatasetCache:
 
 
 # ---------------------------------------------------------------------------
-# TransitionDataset — all heavy logic
+# TransitionDataset -- all heavy logic
 # ---------------------------------------------------------------------------
 
 class TransitionDataset(torch.utils.data.Dataset):
@@ -972,7 +972,7 @@ class TransitionDataset(torch.utils.data.Dataset):
             return np.ones((num_states, self.num_filters), dtype=np.bool_)
 
         if self._calculate_action_mask:
-            logger.info("Calculating action masks based on horizon…")
+            logger.info("Calculating action masks based on horizon...")
             if not self.candidate_grid.is_azel:
                 lon, lat = self.candidate_grid.lon, self.candidate_grid.lat
                 for i, time in tqdm(

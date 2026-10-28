@@ -129,8 +129,8 @@ class BCPseudoAutoregressivePolicy(BCPolicyBase):
 class BCHybridMarginalPolicy(BCPolicyBase):
     """Weighted sum of candidate-marginal + filter-marginal + joint losses.
 
-    α·candidate_loss + β·filter_loss + ζ·joint_loss. If using focal loss on the
-    filter head, bump β to balance against the focal-loss scaling.
+    alpha*candidate_loss + beta*filter_loss + zeta*joint_loss. If using focal loss on the
+    filter head, bump beta to balance against the focal-loss scaling.
     """
 
     def __init__(

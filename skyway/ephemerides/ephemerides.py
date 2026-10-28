@@ -610,7 +610,7 @@ class HealpixGrid:
         t_until_set = np.full_like(dec, np.inf, dtype=float)
         t_until_set[mask] = dH / OMEGA_EARTH
 
-        # Already below horizon → infinite
+        # Already below horizon -> infinite
         if self.is_azel:
             below_horizon = self.lat <= 0
         else:

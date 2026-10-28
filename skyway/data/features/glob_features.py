@@ -3,7 +3,7 @@
 The module-level helpers at the top define the canonical per-timestep
 computation. Both ``BaseBlancoEnv._calculate_global_features`` (live,
 1 timestep) and ``GlobalFeatureEngineer.transform`` (offline, batch) drive
-them — the offline pipeline iterating rows and writing into DataFrame
+them -- the offline pipeline iterating rows and writing into DataFrame
 columns; the live env returning a single dict.
 
 Two helpers split the computation by data dependency:
@@ -12,7 +12,7 @@ Two helpers split the computation by data dependency:
   Sun/Moon positions, Moon phase, LST. Used by both pipelines.
 - ``compute_global_pointing_features``: depends on ``(timestamp, ra, dec)``.
   Topocentric az/el/ha, plane-parallel airmass, per-filter sky brightness.
-  Used by the live env only — the offline pipeline reads az/el/ha from the
+  Used by the live env only -- the offline pipeline reads az/el/ha from the
   raw FITS measurements (which differ from ephemeris values due to
   atmospheric refraction and pointing error) and uses its own vectorized
   sky-brightness pass for batch efficiency.
@@ -56,7 +56,7 @@ logger = logging.getLogger(__name__)
 
 
 # ============================================================================
-# Canonical per-timestep helpers — single source of truth, shared between
+# Canonical per-timestep helpers -- single source of truth, shared between
 # BaseBlancoEnv (live, single-step) and GlobalFeatureEngineer (offline batch).
 # ============================================================================
 
@@ -158,8 +158,8 @@ def compute_global_mean_tiling_features(running_counts, target_counts, survey: S
         (e.g., Y dominating after g/r/i complete).
 
     Args:
-        running_counts: (nfields, nfilters) int — visit counts so far.
-        target_counts: (nfields, nfilters) int — survey targets, fixed.
+        running_counts: (nfields, nfilters) int -- visit counts so far.
+        target_counts: (nfields, nfilters) int -- survey targets, fixed.
         survey: survey whose filter order indexes axis 1 of the counts.
     """
     features = {}
@@ -200,7 +200,7 @@ def compute_global_survey_progress_features(tracker, idx2filter=None) -> dict:
 
     Returns {'survey_progress_{filt}': float} for every filter in `idx2filter`.
     Requires a field-filter (2D) tracker. Returns an empty dict if the tracker
-    is field-only — callers requesting these features in 1D mode should be
+    is field-only -- callers requesting these features in 1D mode should be
     caught by `_validate_feature_config` upstream.
     """
     if idx2filter is None:
@@ -311,7 +311,7 @@ def compute_global_tracker_features(requested_names, tracker, ctx, force_all=Fal
     return out
 
 # ============================================================================
-# GlobalFeatureEngineer — offline batch pipeline.
+# GlobalFeatureEngineer -- offline batch pipeline.
 # ============================================================================
 
 
@@ -365,7 +365,7 @@ class GlobalFeatureEngineer:
         for k, vs in feat_lists.items():
             df[k] = vs
 
-        # Preserve the lst_hours debugging column when LST is requested —
+        # Preserve the lst_hours debugging column when LST is requested --
         # it's not in any standard feature set, but several offline tools
         # consume it. Cheap to compute vectorized.
         if 'lst' in self.base_features:
@@ -415,7 +415,7 @@ class GlobalFeatureEngineer:
     def _add_sky_brightness(self, df):
         """Vectorized per-filter sky brightness. Kept separate from the
         shared per-timestep helper because ``estimate_sky_brightness``
-        accepts arrays — calling it five times with N-element arrays is
+        accepts arrays -- calling it five times with N-element arrays is
         much faster than calling it per row in the time-features loop.
         """
         # if any(('sky_brightness' in base_feat) for base_feat in self.base_features):
@@ -432,13 +432,13 @@ class GlobalFeatureEngineer:
 
     def _add_global_mean_tiling(self, df: pd.DataFrame) -> pd.DataFrame:
         """Per-row survey-completion scalars: `global_mean_tiling` and per-filter
-        variants. Survey-agnostic — depends only on visit counts and targets.
+        variants. Survey-agnostic -- depends only on visit counts and targets.
 
         Maintains a running visit counter per night, seeded from the
         start-of-night snapshot in `lookups.night2fidfilt_visit_hist`. The
         counter is incremented row-by-row; `global_mean_tiling` values are computed
         BEFORE each row's increment so row i's value describes the state
-        going into row i's action — same semantics as bin_features.
+        going into row i's action -- same semantics as bin_features.
 
         Skips work entirely if no `global_mean_tiling*` feature is in the requested
         base_features list.
@@ -491,7 +491,7 @@ class GlobalFeatureEngineer:
 
                 # Increment for next row. Zenith rows (ZENITH_FIELD_ID or
                 # zenith filter, which maps to -1 via fillna) don't count.
-                # Note: no teff gating here — matches the bin_features.py
+                # Note: no teff gating here -- matches the bin_features.py
                 # inner-loop semantics. If you ever add teff gating
                 # consistently, do it in both places.
                 fid_j, filt_j = fids[j], filt_idxs[j]
@@ -561,11 +561,11 @@ def get_night_boundaries(
     anchor : float | int | np.integer | np.floating | datetime | date | pd.Timestamp | str | pd.Series
         `anchor` accepts whatever is most natural at the call site:
         - **Unix timestamp** (numeric, including numpy scalars): a moment
-            in time. The night is determined with a local-noon cutover —
+            in time. The night is determined with a local-noon cutover --
             moments before local solar noon resolve to the night just
             ended, after to the upcoming. References inside an observing
             night always land on that night.
-        - **Datetime / Timestamp / ISO string**: same — interpreted as a
+        - **Datetime / Timestamp / ISO string**: same -- interpreted as a
             moment, reduced via the unix-timestamp path. (For
             `first_row["night"]` at 23:59:59 UTC, the moment is well
             inside the local-noon cutover region for its night, so this
@@ -603,8 +603,8 @@ def _noon_anchor_from_input(
 ) -> float:
     """Resolve a flexible `anchor` to the unix timestamp of local solar
     noon on the corresponding date."""
-    # Approximate UTC offset from longitude (15° per hour). Solar time,
-    # not civil — accurate to within the equation of time (~16 min) and
+    # Approximate UTC offset from longitude (15 deg per hour). Solar time,
+    # not civil -- accurate to within the equation of time (~16 min) and
     # free of timezone/DST handling. Sufficient because noon is ~6 h
     # from any twilight boundary.
     utc_offset_sec = observer_lon_deg * (3600.0 / 15.0)  # degrees to seconds

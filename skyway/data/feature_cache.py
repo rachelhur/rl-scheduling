@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Internal helpers (mirrored from dataset.py, kept local to avoid circular
-# imports — dataset.py will be the caller, not the callee)
+# imports -- dataset.py will be the caller, not the callee)
 # ---------------------------------------------------------------------------
 
 def _get_state_indices(df: pd.DataFrame, max_time_diff_min: int = 5, label: str = ''):
@@ -135,11 +135,11 @@ class BinFeatureCache:
     global_df: pd.DataFrame
     global_feature_names: List[str]
 
-    # (n_rows, n_bins, n_bin_feats) float32 — ALL _BIN_FEATURES
+    # (n_rows, n_bins, n_bin_feats) float32 -- ALL _BIN_FEATURES
     bin_features: np.ndarray
     bin_feature_names: List[str]
 
-    # Transition structure (timestamps → max_time_diff_min=5 filter), local indices
+    # Transition structure (timestamps -> max_time_diff_min=5 filter), local indices
     state_idxs: np.ndarray
     current_state_idxs: np.ndarray
     next_state_idxs: np.ndarray
@@ -167,7 +167,7 @@ class BinFeatureCache:
         # Determine action_space string from hpGrid to satisfy BinFeatureEngineer
         action_space = 'azel_filter' if hpGrid.is_azel else 'radec_filter'
 
-        logger.info("Running GlobalFeatureEngineer on all global features…")
+        logger.info("Running GlobalFeatureEngineer on all global features...")
         glob_eng = GlobalFeatureEngineer(
             lookups=lookups,
             hpGrid=hpGrid,
@@ -190,7 +190,7 @@ class BinFeatureCache:
             list(_BIN_FEATURES), _CYCLICAL_FEATURE_NAMES, do_filt=True, survey=lookups.survey
         )
 
-        logger.info("Running BinFeatureEngineer on all bin features…")
+        logger.info("Running BinFeatureEngineer on all bin features...")
         do_local_mean_z = any('rel_' in f for f in _BIN_FEATURES)
         bin_eng = BinFeatureEngineer(
             hpGrid=hpGrid,
@@ -213,10 +213,10 @@ class BinFeatureCache:
             )
             bin_feature_names = bin_feature_names[:n_bin_feats]
 
-        logger.info("Computing transition indices…")
+        logger.info("Computing transition indices...")
         state_idxs, current_state_idxs, next_state_idxs, _ = _get_state_indices(enriched_df)
 
-        logger.info("Computing slew distances…")
+        logger.info("Computing slew distances...")
         slew_distances = _bin_slew_distances(
             enriched_df, current_state_idxs, next_state_idxs, hpGrid
         )

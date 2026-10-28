@@ -77,7 +77,7 @@ class SkyMap:
             self.text(
                 ra=ra,
                 dec=-7 * units.deg,
-                label=f"{ra / units.deg:.0f}°",
+                label=rf"{ra / units.deg:.0f}$^\circ$",
                 outline="white",
                 ha="center",
                 va="center",
@@ -92,7 +92,7 @@ class SkyMap:
                 self.text(
                     ra=ra,
                     dec=dec,
-                    label=f"{dec / units.deg:.0f}°",
+                    label=rf"{dec / units.deg:.0f}$^\circ$",
                     outline="white",
                     ha="center",
                     va="center",

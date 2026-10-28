@@ -505,9 +505,9 @@ class EvaluationPlotter:
         return ax
 
     def plot_violin_per_filter(self, combined_dfs, key_metric, label_fontsize=20):
-        FILTER_ORDER = ['g', 'r', 'i', 'z', 'Y']   # left→right: dark→bright time
+        FILTER_ORDER = ['g', 'r', 'i', 'z', 'Y']   # left->right: dark->bright time
 
-        # Sized for a half-column slot on a 24×36 inch portrait poster.
+        # Sized for a half-column slot on a 24x36 inch portrait poster.
         # Adjust if your column width differs.
         FIG_SIZE = (6, 3.8)
 

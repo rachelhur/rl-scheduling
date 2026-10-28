@@ -19,7 +19,7 @@ class TelescopeProfile:
 
     This is the single object the rest of the codebase interacts with.
     Nothing outside `telescope/` should import ObservingSite, TelescopeParameters,
-    or ConstraintSet directly — they access them through this profile.
+    or ConstraintSet directly -- they access them through this profile.
 
     Usage
     -----

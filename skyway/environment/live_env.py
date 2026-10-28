@@ -11,7 +11,7 @@ with hardware state. It can be called any time (mid-step, between
 actions, on recovery from a weather pause) and is idempotent. Internally
 it uses the same `_apply_state_snapshot` primitive that offline envs use
 to seed each new night, but with `counts_cur=None` so running visit
-history is preserved across syncs — only `_advance_after_action` (via
+history is preserved across syncs -- only `_advance_after_action` (via
 `_record_visit`) accumulates counts in the live setting.
 """
 from __future__ import annotations
@@ -37,7 +37,7 @@ class LiveBlancoEnv(BaseBlancoEnv):
     """Real-time environment for live telescope operation.
 
     Constructor is keyword-only. `observing_night` should be a
-    timezone-aware datetime; only the date is consulted — twilights are
+    timezone-aware datetime; only the date is consulted -- twilights are
     computed from it.
     """
 
@@ -91,7 +91,7 @@ class LiveBlancoEnv(BaseBlancoEnv):
 
         Idempotent. Safe to call mid-episode whenever the simulator and
         the telescope have drifted (manual override, weather pause,
-        operator intervention). Visit counters are NOT reset — the
+        operator intervention). Visit counters are NOT reset -- the
         running per-night history is preserved by omitting `counts_cur`
         from the snapshot.
 
@@ -111,7 +111,7 @@ class LiveBlancoEnv(BaseBlancoEnv):
                 timestamp=telemetry["timestamp"],
                 field_id=self._match_pointing_to_fid(ra=telemetry["ra"], dec=telemetry["dec"]),
                 filter_idx=filter_idx,
-                # counts_cur intentionally omitted — preserve running history.
+                # counts_cur intentionally omitted -- preserve running history.
             )
             self._apply_state_snapshot(snap)
 
@@ -127,7 +127,7 @@ class LiveBlancoEnv(BaseBlancoEnv):
         Called by the orchestrator immediately after each hardware submission so
         that subsequent rollouts reflect the in-progress observation.  Unlike
         ``compute_post_action_snapshot``, the visit OT is anchored to the
-        current real timestamp (``self._ts``), not a simulated future time —
+        current real timestamp (``self._ts``), not a simulated future time --
         this avoids the clock-skew that produced negative staleness values.
 
         Does not advance ``_ts``; timestamp is only updated via
@@ -142,7 +142,7 @@ class LiveBlancoEnv(BaseBlancoEnv):
         self._recompute_derived_state()
 
     def save_snapshot(self) -> StateSnapshot:
-        """Capture the full mutable state — pointing, time, and visit counts."""
+        """Capture the full mutable state -- pointing, time, and visit counts."""
         return StateSnapshot(
             timestamp=self._ts,
             field_id=self._field_id,
@@ -355,7 +355,7 @@ class LiveBlancoEnv(BaseBlancoEnv):
             self._ts = self._fast_forward()
             logger.info(f"Waited {(self._ts - old_ts) / 60:.1f} minutes")
             # Field/filter unchanged on wait; only bin_num updates below.
-            # No visit accumulation — a wait is not an observation.
+            # No visit accumulation -- a wait is not an observation.
             self._step_record = None
         else:
             last_field_id, last_filter_idx = self._field_id, self._filter_idx

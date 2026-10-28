@@ -452,7 +452,7 @@ def build_DES_lookups(fits_path=None, outdir=None, acceptance: AcceptanceRule | 
     # teff's own dtype, as the scalar threshold compared (float32 0.3 is not above float32 0.3)
     df["min_teff"] = band_threshold[df["filt_idx"].to_numpy()].astype(df["teff"].dtype)
 
-    # Quality threshold — only targets and per-night history derive
+    # Quality threshold -- only targets and per-night history derive
     # from this set, so completion checks and seeded state agree.
     valid_df = df[df["teff"] > df["min_teff"]].copy()
     if len(valid_df) == 0:
@@ -506,7 +506,7 @@ def build_DES_lookups(fits_path=None, outdir=None, acceptance: AcceptanceRule | 
     # START of each night. Iterate over ALL nights in df (not just nights
     # with valid observations) so every observed night has a seedable
     # state, but only VALID observations contribute to the running totals
-    # — keeping history consistent with the target-completion semantics.
+    # -- keeping history consistent with the target-completion semantics.
     #
     # last_visit uses NaN as "no recorded visit yet"; we update with
     # `np.fmax` so existing recorded values win over NaN as new
@@ -567,7 +567,7 @@ def build_DES_lookups(fits_path=None, outdir=None, acceptance: AcceptanceRule | 
             fid_max = valid_night.groupby("field_id")["timestamp"].max()
             fid_ids = fid_max.index.to_numpy()
             fid_ts = fid_max.to_numpy(dtype=np.float64)
-            # np.fmax: NaN-aware max — incoming value wins over existing NaN.
+            # np.fmax: NaN-aware max -- incoming value wins over existing NaN.
             field_last_visit_ts[fid_ids] = np.fmax(
                 field_last_visit_ts[fid_ids], fid_ts
             )
@@ -590,7 +590,7 @@ def build_DES_lookups(fits_path=None, outdir=None, acceptance: AcceptanceRule | 
             fid_max = valid_night.groupby("field_id")["ot"].max()
             fid_ids = fid_max.index.to_numpy()
             fid_ot = fid_max.to_numpy(dtype=np.float64)
-            # np.fmax: NaN-aware max — incoming value wins over existing NaN.
+            # np.fmax: NaN-aware max -- incoming value wins over existing NaN.
             field_last_visit_ot[fid_ids] = np.fmax(
                 field_last_visit_ot[fid_ids], fid_ot
             )

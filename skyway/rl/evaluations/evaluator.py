@@ -600,7 +600,7 @@ class SingleStepEvaluator(Evaluator):
 
         _filter_idxs = filter_idxs if filter_idxs is not None else np.zeros(len(bin_idxs), dtype=int)
 
-        # Precompute static bin→fields map for equatorial grids.
+        # Precompute static bin->fields map for equatorial grids.
         static_map = None
         if not is_azel:
             bids = self.data.candidate_grid.ang2idx(lon=ra_all, lat=dec_all)
@@ -819,7 +819,7 @@ class MultiStepEvaluator(Evaluator):
 
         Memory note: the original implementation built `bin_feats` (a list of
         rearranged per-night views), concatenated it into a single full-size
-        array, AND held the per-feature dict simultaneously — ~3x peak.
+        array, AND held the per-feature dict simultaneously -- ~3x peak.
         Here we concatenate per feature and drop intermediates as we go.
         """
         # Build the small flat columns first; these are cheap.
@@ -852,7 +852,7 @@ class MultiStepEvaluator(Evaluator):
         feat_names = self.data.dataset.candidate_feature_names
         candidate_feat_dict = {}
         # Materialize the full (total_rows, nbins, nfeats) array once in float32
-        # — we still need it, but at least at fp32 not fp64.
+        # -- we still need it, but at least at fp32 not fp64.
         bin_obs_all = np.concatenate(
             [np.asarray(episode[n]['bin_observations'], dtype=np.float32)
              for n in night_keys],
@@ -915,7 +915,7 @@ class MultiStepEvaluator(Evaluator):
         feat_names_cand = self.data.dataset.candidate_feature_names
 
         # ---- Pass 2: obs features from companion _obs.npz files ----
-        # Path convention: nights/ep-N_night-K.csv → nights/ep-N_night-K_obs.npz
+        # Path convention: nights/ep-N_night-K.csv -> nights/ep-N_night-K_obs.npz
         first_npz = Path(manifest[night_keys[0]])
         first_npz = first_npz.parent / (first_npz.stem + '_obs.npz')
 

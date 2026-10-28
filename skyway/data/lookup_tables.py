@@ -55,7 +55,7 @@ class LookupTables:
     dir: Path
     # total_ot_sec: float
 
-    # Derived marginals — populated in __post_init__, never set by callers.
+    # Derived marginals -- populated in __post_init__, never set by callers.
     target_fid_counts: np.ndarray = field(init=False, default=None, repr=False)
     target_filt_counts: np.ndarray = field(init=False, default=None, repr=False)
 

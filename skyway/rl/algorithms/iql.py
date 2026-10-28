@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 
 
 class IQL(AlgorithmBase):
-    """Implicit Q-Learning: Loss = Q_loss + V_loss + π_loss
+    """Implicit Q-Learning: Loss = Q_loss + V_loss + pi_loss
     Learns the state-value function via expectile regression to
     estimate the Q-value function.
     See [https://arxiv.org/abs/2110.06169]
@@ -25,7 +25,7 @@ class IQL(AlgorithmBase):
         loss_function,
         gamma: float = 0.99,
         tau: float = 0.005, # target Q-net soft-update rate
-        expectile: float = 0.7, # tau in IQL paper — V regression upper-expectile
+        expectile: float = 0.7, # tau in IQL paper -- V regression upper-expectile
         awr_beta: float = 3.0, # AWR temperature
         awr_clip: float = 100.0, # advantage-exp clip ceiling (prevents blowup)
         lr_scheduler=None,
@@ -157,10 +157,10 @@ class IQL(AlgorithmBase):
     # ----------------------------------------------------------------------- #
 
     def _compute_v_loss(self, batch_dict):
-        """V(s) regresses toward the upper τ-expectile of Q_target(s, a_dataset).
+        """V(s) regresses toward the upper tau-expectile of Q_target(s, a_dataset).
 
         Using the *target* Q here (not the online Q) is what makes the
-        objective stable — V tracks a slowly-moving Q.
+        objective stable -- V tracks a slowly-moving Q.
         """
         state = batch_dict["state"]
         candidate_states = batch_dict["candidate_states"]
@@ -176,7 +176,7 @@ class IQL(AlgorithmBase):
         return v_loss, v_pred, q_target_taken
 
     def _compute_q_loss(self, batch_dict):
-        """Q(s, a) regresses toward r + γ · V(s'). No max over next actions —
+        """Q(s, a) regresses toward r + gamma * V(s'). No max over next actions --
         this is what keeps IQL implicit and OOD-safe."""
         state = batch_dict["state"]
         candidate_states = batch_dict["candidate_states"]
@@ -198,7 +198,7 @@ class IQL(AlgorithmBase):
 
     def _compute_policy_loss(self, batch_dict, *, q_target_taken, v_pred):
         """Advantage-Weighted Regression: weight the cross-entropy loss
-        toward dataset actions by exp(β · advantage). High-advantage actions
+        toward dataset actions by exp(beta * advantage). High-advantage actions
         get higher weight; the clip prevents a few outliers from dominating.
         """
         state = batch_dict["state"]
@@ -239,7 +239,7 @@ class IQL(AlgorithmBase):
         action_masks = batch_dict["action_masks"]
         expert_squeezed = actions.squeeze(1)
 
-        # Argmax over the *policy* (not Q) — this is what IQL actually deploys.
+        # Argmax over the *policy* (not Q) -- this is what IQL actually deploys.
         with torch.no_grad():
             policy_logits = self.policy_net.get_q_values(state, candidate_states)
             policy_logits = policy_logits.masked_fill(
@@ -289,8 +289,8 @@ class IQL(AlgorithmBase):
 
 def _expectile_loss(diff: torch.Tensor, expectile: float) -> torch.Tensor:
     """Asymmetric L2: penalizes positive residuals (diff > 0) with weight
-    `expectile` and negative ones with `1 - expectile`. At τ=0.5 this is
-    plain MSE / 2; at τ=0.7 it pushes V toward an upper expectile of Q,
+    `expectile` and negative ones with `1 - expectile`. At tau=0.5 this is
+    plain MSE / 2; at tau=0.7 it pushes V toward an upper expectile of Q,
     which approximates max-Q without ever evaluating OOD actions."""
     weight = torch.where(diff > 0, expectile, 1.0 - expectile)
     return weight * diff.pow(2)

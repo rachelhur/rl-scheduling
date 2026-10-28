@@ -131,10 +131,10 @@ class ConstraintSet:
         return (
             f"ConstraintSet("
             f"max_X={self.max_airmass}, "
-            f"moon≥{self.min_moon_sep_deg}°, "
-            f"wind≤{self.max_wind_speed_ms}m/s, "
-            f"sun≤{self.max_sun_alt_deg}°, "
-            f"alt≥{self.horizon_alt_deg}°)"
+            f"moon>={self.min_moon_sep_deg} deg, "
+            f"wind<={self.max_wind_speed_ms}m/s, "
+            f"sun<={self.max_sun_alt_deg} deg, "
+            f"alt>={self.horizon_alt_deg} deg)"
         )
 
 

@@ -323,9 +323,9 @@ class AIModelRunner(ModelRunner):
     def resolve_rollout_telemetry(self, telemetry: pd.Series | dict) -> dict:
         """Normalize raw client telemetry to env-canonical form.
 
-        Renames key aliases (``pointing_ra`` → ``ra``, etc.), sets ``timestamp`` as
+        Renames key aliases (``pointing_ra`` -> ``ra``, etc.), sets ``timestamp`` as
         ``last_exposure_estimated_start_time``, and gets filter from
-        ``last_exposure``. Works on a copy — does not mutate the input dict.
+        ``last_exposure``. Works on a copy -- does not mutate the input dict.
         """
         tel = dict(telemetry)
         if 'pointing_ra' in tel:

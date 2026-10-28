@@ -57,9 +57,9 @@ class TelescopeParameters:
     # ------------------------------------------------------------------ #
     # Instrument timing                                                    #
     # ------------------------------------------------------------------ #
-    readout_time: float         # seconds — detector readout after each exposure
-    overhead_time: float        # seconds — other fixed per-exposure overhead
-    # shutter_overhead: float     # seconds — open + close per exposure
+    readout_time: float         # seconds -- detector readout after each exposure
+    overhead_time: float        # seconds -- other fixed per-exposure overhead
+    # shutter_overhead: float     # seconds -- open + close per exposure
 
     # ------------------------------------------------------------------ #
     # Field of view                                                        #
@@ -69,8 +69,8 @@ class TelescopeParameters:
     # ------------------------------------------------------------------ #
     # Visit duration bounds                                                #
     # ------------------------------------------------------------------ #
-    min_visit_duration: float   # seconds — shortest scientifically useful exposure
-    max_visit_duration: float   # seconds — scheduler ceiling (not a hardware limit)
+    min_visit_duration: float   # seconds -- shortest scientifically useful exposure
+    max_visit_duration: float   # seconds -- scheduler ceiling (not a hardware limit)
 
     # ------------------------------------------------------------------ #
     # Filter complement                                                    #
@@ -136,7 +136,7 @@ class TelescopeParameters:
     def __repr__(self) -> str:
         return (
             f"TelescopeParameters("
-            f"fov={self.fov_deg}°, "
+            f"fov={self.fov_deg} deg, "
             f"filters={self.filters}, "
             f"readout={self.readout_time}s)"
         )

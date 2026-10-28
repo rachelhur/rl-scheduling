@@ -14,9 +14,9 @@ class ObservingSite:
     Geographic and temporal identity of a telescope site.
 
     All coordinates follow the standard astronomical convention:
-      lat  — degrees, positive north of equator
-      lon  — degrees, positive east of Greenwich
-      alt  — metres above the WGS-84 ellipsoid
+      lat  -- degrees, positive north of equator
+      lon  -- degrees, positive east of Greenwich
+      alt  -- metres above the WGS-84 ellipsoid
     """
 
     name: str
@@ -50,7 +50,7 @@ class ObservingSite:
         Return (evening_twilight, morning_twilight) for the night that begins
         on `date` (UTC date string, e.g. '2025-03-15').
 
-        Uses astronomical twilight by default (sun altitude = -18°).
+        Uses astronomical twilight by default (sun altitude = -18 deg).
         Pass twilight_deg=-12 for nautical or -6 for civil twilight.
 
         Returns astropy Time objects in UTC.
@@ -62,7 +62,7 @@ class ObservingSite:
         frame = AltAz(obstime=times, location=loc)
         sun_alt = get_body("sun", times).transform_to(frame).alt.deg
 
-        # Find sign changes: negative → eve crossing, positive → morn crossing
+        # Find sign changes: negative -> eve crossing, positive -> morn crossing
         signs = np.sign(sun_alt - twilight_deg)
         crossings = np.where(np.diff(signs))[0]
 
@@ -78,5 +78,5 @@ class ObservingSite:
     def __repr__(self) -> str:
         return (
             f"ObservingSite({self.name!r}, "
-            f"lat={self.lat:.4f}°, lon={self.lon:.4f}°, alt={self.alt:.0f}m)"
+            f"lat={self.lat:.4f} deg, lon={self.lon:.4f} deg, alt={self.alt:.0f}m)"
         )

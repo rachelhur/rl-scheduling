@@ -223,7 +223,7 @@ def main():
     else:
         start_epoch = 0
 
-    logger.info("Starting training…")
+    logger.info("Starting training...")
     start_time = time.time()
 
     trainer.fit(
@@ -241,7 +241,7 @@ def main():
     logger.info("Training complete.")
     logger.info(f"Results saved in {outdir}")
 
-    logger.info("Plotting metrics…")
+    logger.info("Plotting metrics...")
     plot_train_metrics(outdir, dataset=train_dataset)
 
     if device.type == 'cuda':

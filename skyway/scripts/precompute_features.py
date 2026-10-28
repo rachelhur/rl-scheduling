@@ -133,7 +133,7 @@ def main():
     logger.info(f"Building HEALPix grid  nside={args.nside}  is_azel={is_azel}")
     hpGrid = ephemerides.HealpixGrid(nside=args.nside, is_azel=is_azel)
 
-    logger.info("Computing feature cache…")
+    logger.info("Computing feature cache...")
     cache = BinFeatureCache.compute(df=df, lookups=lookups, hpGrid=hpGrid)
     cache.interruptions = interruptions
 

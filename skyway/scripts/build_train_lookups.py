@@ -177,7 +177,7 @@ def main():
         t_since_last_visit = ot_clock_hour[:, None, None] - last_visit_times   # (n_nights, n_fields, n_filters)
 
         # Mask out (field, filter) cells that were already complete at the
-        # start of each night — same logic as the bin-feature change in
+        # start of each night -- same logic as the bin-feature change in
         # compute_bin_progress_features. The np.where converts masked cells
         # to NaN so nanpercentile / nanmean skip them.
         visit_hist = np.array(list(lookups.night2fidfilt_visit_hist.values()))
@@ -193,7 +193,7 @@ def main():
             pct = np.nanpercentile(t_since_last_visit, [10, 50, 90], axis=1)
             # pct shape: (3, n_nights, n_filters)
 
-        # Contributing-(field, filter) count per (night, filter) — sanity check for the
+        # Contributing-(field, filter) count per (night, filter) -- sanity check for the
         # noisy tail. Counts (field, filter) that are both incomplete AND have a recorded
         # visit (i.e., contributed a finite value to the percentile).
         contributing = (incomplete_mask & ~np.isnan(t_since_last_visit)).sum(axis=1)
@@ -215,7 +215,7 @@ def main():
             ax2.tick_params(axis="y", colors="gray")
 
         axes[-1].set_xlabel("Night of survey")
-        fig.suptitle("Time since last visit (incomplete fields only)\nmedian with 10–90 percentile band")
+        fig.suptitle("Time since last visit (incomplete fields only)\nmedian with 10-90 percentile band")
         fig.tight_layout()
 
         if save:

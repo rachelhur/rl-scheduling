@@ -141,7 +141,7 @@ class Checkpointer:
         worst = self.best_checkpoints[-1]
 
         if not self._is_better(metric_value, worst["metric"]):
-            # New checkpoint is not good enough → discard
+            # New checkpoint is not good enough -> discard
             return
 
         # Replace worst checkpoint. Resolve by basename against outdir so this

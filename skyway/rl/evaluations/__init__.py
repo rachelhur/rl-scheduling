@@ -5,7 +5,7 @@ Existing imports of the form
     from skyway.evaluations import build_evaluators, SingleStepEvaluator
 
 continue to work after this refactor. The legacy `DataContainer` name now
-points at the abstract base class — new code should construct
+points at the abstract base class -- new code should construct
 `SingleStepDataContainer` or `MultiStepDataContainer` directly (or just call
 `build_evaluators`, which does this for you).
 """

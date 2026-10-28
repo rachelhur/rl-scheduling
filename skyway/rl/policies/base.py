@@ -1,8 +1,8 @@
 """Base classes and shared metric utilities for policies.
 
 Two separate ABCs:
-  * `PolicyBase` — used by BC. Owns a network and produces a loss.
-  * `QAdapterBase` — used by value-based algorithms. Adapts a network's
+  * `PolicyBase` -- used by BC. Owns a network and produces a loss.
+  * `QAdapterBase` -- used by value-based algorithms. Adapts a network's
     output to a flat Q-value tensor.
 
 Shared metric computations are free functions so either base can use them
@@ -128,7 +128,7 @@ class QPolicyBase(BCPolicyBase):
 
 
 # --------------------------------------------------------------------------- #
-# Shared metric helpers (free functions — usable from any policy/adapter)
+# Shared metric helpers (free functions -- usable from any policy/adapter)
 # --------------------------------------------------------------------------- #
 
 def compute_slew_distance(predicted_cands, expert_cands, candidate_grid) -> float:

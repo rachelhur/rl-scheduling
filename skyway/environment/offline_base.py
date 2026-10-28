@@ -26,8 +26,8 @@ class BaseBlancoOfflineEnv(BaseBlancoEnv):
     """Abstract base for envs with a known multi-night schedule.
 
     Subclasses implement two hooks:
-      * `_get_night_config(idx)` — returns timing dict for a night
-      * `_build_night_start_snapshot(idx)` — returns a `StateSnapshot`
+      * `_get_night_config(idx)` -- returns timing dict for a night
+      * `_build_night_start_snapshot(idx)` -- returns a `StateSnapshot`
         to seed that night's initial state
     """
 
@@ -118,7 +118,7 @@ class BaseBlancoOfflineEnv(BaseBlancoEnv):
         field_id = int(action["field_id"])
         filter_idx = int(action["filter_idx"])
 
-        # Offline doesn't honor WAIT_SIGNAL — historical data and date-string
+        # Offline doesn't honor WAIT_SIGNAL -- historical data and date-string
         # simulation both have a fixed schedule the agent must drive through.
         # If a wait action arrives here, treat it as a no-op step rather
         # than crashing; log so it's visible in evaluation traces.

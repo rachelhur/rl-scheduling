@@ -3,7 +3,7 @@
 
 The module-level helpers below define the canonical per-timestep computation.
 Both `BaseBlancoEnv._calculate_bin_features` (live, 1 timestep) and
-`BinFeatureEngineer.transform` (offline, batch) drive these primitives — the
+`BinFeatureEngineer.transform` (offline, batch) drive these primitives -- the
 offline pipeline writing per-step outputs into pre-allocated arrays for
 cache-friendliness.
 
@@ -65,7 +65,7 @@ _SUN_EL_LIMIT_DEG = DES.sun_el_limit
 
 
 # ============================================================================
-# Canonical per-timestep helpers — single source of truth, shared between
+# Canonical per-timestep helpers -- single source of truth, shared between
 # BinFeatureEngineer (offline batch) and BaseBlancoEnv (live single-step).
 # ============================================================================
 
@@ -299,7 +299,7 @@ def compute_bin_progress_features(
 
 def apply_relative_bin_features(features, el_mask, has_historical, do_filt, survey: SurveyProfile = DES):
     """Add ``rel_*`` features in place. Works on ``(nbins,)`` or batched
-    ``(..., nbins)`` arrays — the relative subtraction operates on the
+    ``(..., nbins)`` arrays -- the relative subtraction operates on the
     trailing axis via ``np.nanmean``.
 
     NaN values (inactive bins) propagate correctly: they're excluded from
@@ -441,12 +441,12 @@ def validate_history_bin_features(features, do_filt, idx2filter=None):
 #             arr[nan_mask] = sentinel_val
 
 def replace_invalid_with_sentinel(features, sentinel_val, keys=None):
-    """Convert NaN and ±inf -> ``sentinel_val`` in place for the given keys
+    """Convert NaN and +/-inf -> ``sentinel_val`` in place for the given keys
     (or every key if ``keys`` is None). Only writes when an invalid value
     exists, leaving clean arrays untouched.
 
     Both NaN (inactive history bins) and inf (circumpolar / below-horizon
-    bins from `get_time_until_set`) get the same sentinel — they're both
+    bins from `get_time_until_set`) get the same sentinel -- they're both
     "this bin is unavailable" markers semantically.
     """
     if keys is None:
@@ -461,7 +461,7 @@ def replace_invalid_with_sentinel(features, sentinel_val, keys=None):
 
 
 # ============================================================================
-# BinFeatureEngineer — offline batch pipeline, driven by the helpers above.
+# BinFeatureEngineer -- offline batch pipeline, driven by the helpers above.
 # ============================================================================
 
 
@@ -558,7 +558,7 @@ class BinFeatureEngineer:
         We pre-allocate every key the shared ephemeris helper produces,
         plus history keys when needed. The shared helpers always produce
         the full ephemeris set per timestep; pre-allocating all of them
-        is ~10 small float32 arrays — cheap compared to the history work.
+        is ~10 small float32 arrays -- cheap compared to the history work.
         """
         shape = (ntimestamps, nbins)
         ephemeris_keys = [
@@ -658,10 +658,10 @@ class BinFeatureEngineer:
             )
 
         pbar = tqdm(total=len(pt_df), desc='Computing bin features')
-        i = 0  # Global row index — matches the row's slot in pre-allocated arrays.
+        i = 0  # Global row index -- matches the row's slot in pre-allocated arrays.
 
         for night, group in pt_df_with_filt.groupby('night', sort=False):
-            # Per-night setup — done ONCE per night, not once per row.
+            # Per-night setup -- done ONCE per night, not once per row.
             sunset_ts, sunrise_ts = get_night_boundaries(
                 group['timestamp'], sun_el_limit=_SUN_EL_LIMIT_DEG
             )

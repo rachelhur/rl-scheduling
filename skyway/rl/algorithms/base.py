@@ -49,9 +49,9 @@ class AlgorithmBase(ABC):
     """Owns the optimizer/scheduler lifecycle and the train/val step template.
 
     Subclasses fill in three hooks:
-      * `_unpack_batch(batch) -> dict`            — algorithm-specific tensors
+      * `_unpack_batch(batch) -> dict`            -- algorithm-specific tensors
       * `_compute_loss(batch_dict, ...) -> (loss, metrics_dict)`
-      * `_post_step()` (optional)                 — e.g. target-net soft update
+      * `_post_step()` (optional)                 -- e.g. target-net soft update
     """
     def __init__(
         self, 

@@ -24,7 +24,7 @@ class QFlatPolicy(QPolicyBase):
 class QAutoregressivePolicy(QPolicyBase):
     """Builds the full flat Q-table from an autoregressive network.
 
-    Q(s, a₁, a₂) = Q₁(s, a₁) + Q₂(s, a₂ | a₁) is enumerated over all (a₁, a₂)
+    Q(s, a_1, a_2) = Q_1(s, a_1) + Q_2(s, a_2 | a_1) is enumerated over all (a_1, a_2)
     pairs so the algorithm can do standard argmax/gather operations.
     """
 

@@ -107,7 +107,7 @@ class OfflineBlancoEnv(BaseBlancoOfflineEnv):
     sunset of night 0) for continuing a survey mid-stream. With nothing
     seeded, night 0 starts at OT=0 with no prior visits, and the OT
     clock cascades night-to-night at wall-clock rate from sunset to
-    sunrise (regardless of half/full portion — the only formula that
+    sunrise (regardless of half/full portion -- the only formula that
     keeps ot_now = ot_at_sunset + (ts - sunset_ts) monotonic across
     half-night transitions).
     """
@@ -305,7 +305,7 @@ class OfflineBlancoEnv(BaseBlancoOfflineEnv):
         if night_idx == 0:
             # Seed counters and last-visit OT timestamps from constructor
             # kwargs if provided. None means "leave the (already-zeroed-
-            # by-reset) state alone" — see base.reset().
+            # by-reset) state alone" -- see base.reset().
             counts_cur = (
                 self._initial_counts.copy()
                 if self._initial_counts is not None

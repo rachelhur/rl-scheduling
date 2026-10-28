@@ -1,13 +1,13 @@
 """
-Víctor M. Blanco Telescope / CTIO
+Victor M. Blanco Telescope / CTIO
 ----------------------------------
 Site      : Cerro Tololo Inter-American Observatory, Chile
 Elevation : 2207 m
-Instrument: Dark Energy Camera (DECam) — 3.0 sq deg (2.2 deg) FOV, 570 Mpx (62 CCDs)
+Instrument: Dark Energy Camera (DECam) -- 3.0 sq deg (2.2 deg) FOV, 570 Mpx (62 CCDs)
 
 This module defines two profiles:
 
-  BLANCO       — standard DECam broadband survey mode (DES-era cadence)
+  BLANCO       -- standard DECam broadband survey mode (DES-era cadence)
 
 References
 ----------
@@ -52,7 +52,7 @@ _SITE = ObservingSite(
 _SLEW = SlewModel(rate=2.19, intercept=23.51)
 
 # ------------------------------------------------------------------ #
-# Instrument parameters — DECam broadband                             #
+# Instrument parameters -- DECam broadband                             #
 # ------------------------------------------------------------------ #
 
 _PARAMS = TelescopeParameters(
@@ -70,7 +70,7 @@ _PARAMS = TelescopeParameters(
     max_visit_duration=30.0 * 60, # 30 min?
 
     # DECam broadband filter complement as installed for DES + community programs.
-    # Effective wavelength centres (nm): g≈475, r≈638, i≈775, z≈919, Y≈988
+    # Effective wavelength centres (nm): g~475, r~638, i~775, z~919, Y~988
     # VR is a wide Vr filter used by programmes like DESGW (gravitational waves).
     filters=("g", "r", "i", "z", "Y", "VR", "N964"),
     # Wavelengths (nm) used by features and seeing, from obztak seeing.py:
@@ -79,7 +79,7 @@ _PARAMS = TelescopeParameters(
 )
 
 # ------------------------------------------------------------------ #
-# Observability constraints — DECam broadband                         #
+# Observability constraints -- DECam broadband                         #
 # ------------------------------------------------------------------ #
 
 class _BlancoConstraints(ConstraintSet):
@@ -88,9 +88,9 @@ class _BlancoConstraints(ConstraintSet):
 
     Per-filter overrides:
       - Y-band : slightly relaxed moon sep (NIR less affected by scatter)
-      - N964   : narrowband, but sky background still matters → base constraint
+      - N964   : narrowband, but sky background still matters -> base constraint
       - VR     : wide filter used in time-domain programs, often at grey time
-                 → relaxed moon sep to 20°
+                 -> relaxed moon sep to 20 deg
     """
     def filter_overrides(self) -> dict[str, ConstraintSet]:
         from dataclasses import replace as dc_replace
@@ -238,12 +238,12 @@ def write_sispi(schedule_df: pd.DataFrame, name: str, save_dir: Path, lookups, *
 
 
 # ------------------------------------------------------------------ #
-# Primary profile — DECam broadband                                   #
+# Primary profile -- DECam broadband                                   #
 # ------------------------------------------------------------------ #
 
 BLANCO = TelescopeProfile(
     key="blanco",
-    display_name="Víctor M. Blanco Telescope (DECam)",
+    display_name="Victor M. Blanco Telescope (DECam)",
     site=_SITE,
     parameters=_PARAMS,
     constraints=_CONSTRAINTS,

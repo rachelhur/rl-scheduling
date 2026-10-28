@@ -27,7 +27,7 @@ from skyway.data.rewards import combine_rewards, normalize_rewards, uniformity_i
 from skyway.data_quality.teff import predict_teff
 from skyway.survey.profiles import DES, SurveyProfile
 from skyway.data.features.bin_features import (
-    # Shared per-timestep helpers — single source of truth for bin features.
+    # Shared per-timestep helpers -- single source of truth for bin features.
     _STALENESS_BASE_KEYS,
     _SURVEY_PROGRESS_BASE_KEYS,
     compute_bin_progress_features,
@@ -36,7 +36,7 @@ from skyway.data.features.bin_features import (
 )
 from skyway.data.features.candidate_features import compute_candidate_ephemeris_features
 from skyway.data.features.glob_features import (
-    # Shared per-timestep helpers — single source of truth for global features.
+    # Shared per-timestep helpers -- single source of truth for global features.
     compute_global_time_only_features,
     compute_global_pointing_features,
     calc_urgency,
@@ -76,14 +76,14 @@ class StateSnapshot:
 
 
 # ---------------------------------------------------------------------------
-# Feature → source requirements (consumed by _validate_feature_config)
+# Feature -> source requirements (consumed by _validate_feature_config)
 # ---------------------------------------------------------------------------
 #
 # Each entry maps a feature name to a list of (kind, target) checks:
 #
-#   ('hook', name) — type(self) must override the named method
-#   ('attr', name) — getattr(self, name) must be non-None at validation
-#   ('flag', name) — getattr(self, name) must be truthy at validation
+#   ('hook', name) -- type(self) must override the named method
+#   ('attr', name) -- getattr(self, name) must be non-None at validation
+#   ('flag', name) -- getattr(self, name) must be truthy at validation
 #                    (used to enforce do_filt for 2D-only features)
 #
 # Features not listed here are assumed to be unconditionally computable.
@@ -159,7 +159,7 @@ class BaseBlancoEnv(gym.Env, ABC):
         self.airmass_failsafe = constraints_cfg.airmass_failsafe
         self.sun_el_limit = constraints_cfg.sun_el_limit
 
-        # Telescope profile — single source for site/hardware geometry. The
+        # Telescope profile -- single source for site/hardware geometry. The
         # mount's HA/Dec operational envelope (equatorial_limit) gates the
         # action mask; it is None for alt-az profiles, in which case the check
         # is skipped. ActionConstraints still owns the runtime-mutable airmass /
@@ -228,7 +228,7 @@ class BaseBlancoEnv(gym.Env, ABC):
             self.candidate_normalizer = build_field_normalizer(self.candidate_feature_names)
             self._field_grid = FieldGrid(self._ra_arr, self._dec_arr)
 
-        # Mutable runtime state — populated by reset() via _begin_episode
+        # Mutable runtime state -- populated by reset() via _begin_episode
         self._ts: float | None = None
         self._zenith_ts: float | None = None
         self._field_id: int = ZENITH_FIELD_ID
@@ -300,7 +300,7 @@ class BaseBlancoEnv(gym.Env, ABC):
             self._field_feature_cache = None
 
     # -----------------------------------------------------------------------
-    # Gym contract — template methods. The shape of step/reset is fixed
+    # Gym contract -- template methods. The shape of step/reset is fixed
     # here; subclasses customize via the abstract hooks below.
     # -----------------------------------------------------------------------
 
@@ -362,7 +362,7 @@ class BaseBlancoEnv(gym.Env, ABC):
         Offline subclasses load night 0; the live subclass syncs telemetry.
         Implementations must populate `_ts`, `_sunset_ts`, `_sunrise_ts`,
         `_night_end_ts`, and the pointing trio (`_field_id`, `_bin_num`,
-        `_filter_idx`) — typically by building a `StateSnapshot` and calling
+        `_filter_idx`) -- typically by building a `StateSnapshot` and calling
         `_apply_state_snapshot`.
         """
 
@@ -419,7 +419,7 @@ class BaseBlancoEnv(gym.Env, ABC):
         return None
 
     # -----------------------------------------------------------------------
-    # Shared primitive — used by both telemetry sync and per-night init
+    # Shared primitive -- used by both telemetry sync and per-night init
     # -----------------------------------------------------------------------
 
     def _apply_state_snapshot(self, snap: StateSnapshot) -> None:
@@ -609,7 +609,7 @@ class BaseBlancoEnv(gym.Env, ABC):
     def _get_exposure_time(self, field_id=None, filter_idx=None):
         """Per-(field, filter) exposure time from the lookups matrix.
 
-        Returns 0.0 for negative `field_id` (sentinel — no real
+        Returns 0.0 for negative `field_id` (sentinel -- no real
         observation, so no time consumed) and the 90.0 s default when
         `filter_idx` is None (e.g. when an offline env advances the
         clock by an exposure-tick on a WAIT action without specifying
@@ -739,7 +739,7 @@ class BaseBlancoEnv(gym.Env, ABC):
           3. Pointing-derived ephemeris via
              ``compute_global_pointing_features`` (az/el/ha/airmass and
              per-filter sky brightness).
-          4. Filter features (filter_wave / filter_idx / one-hot) — kept
+          4. Filter features (filter_wave / filter_idx / one-hot) -- kept
              inline because the live env's branchy zenith-vs-WAIT-vs-real
              logic doesn't match the offline pipeline's df.map pattern.
           5. Hook-derived features (fwhm, t_survey).
@@ -759,7 +759,7 @@ class BaseBlancoEnv(gym.Env, ABC):
         new_features = compute_global_time_only_features(timestamp=timestamp, telescope=self._telescope)
 
         # 2. Resolve pointing RA/Dec. Preserves the original env's zenith branch
-        #    (`lst, blanco.lon`) — see the migration notes; this disagrees with
+        #    (`lst, blanco.lon`) -- see the migration notes; this disagrees with
         #    `blanco.radec_of('0','90')` used elsewhere and is worth a separate
         #    look, but isn't changed in this refactor.
         if self._field_id == ZENITH_FIELD_ID:
@@ -783,7 +783,7 @@ class BaseBlancoEnv(gym.Env, ABC):
 
         # 4. Filter features. The live env has three cases (zenith / WAIT or
         #    no-filter-action / real-field-with-filter), all subtly different
-        #    from each other and from the offline df.map pipeline — kept
+        #    from each other and from the offline df.map pipeline -- kept
         #    inline rather than abstracted.
         if self._field_id == ZENITH_FIELD_ID:
             new_features['filter_wave'] = 0.
@@ -802,7 +802,7 @@ class BaseBlancoEnv(gym.Env, ABC):
             for filt in self._survey.filters:
                 new_features[f'is_filter_{filt}'] = filt_str == filt
 
-        # 5. Hook-derived features — only populated if their source is available.
+        # 5. Hook-derived features -- only populated if their source is available.
         #    el/filter_idx are passed so forward-sim envs can rescale a
         #    reference seeing to the pointing being evaluated.
         fwhm = self._get_fwhm(timestamp, el=new_features['el'], filter_idx=self._filter_idx)
@@ -901,7 +901,7 @@ class BaseBlancoEnv(gym.Env, ABC):
         return global_state_features
 
     # -----------------------------------------------------------------------
-    # Candidate features — field features (field_features.py) or bin
+    # Candidate features -- field features (field_features.py) or bin
     # features (bin_features.py), depending on the action space.
     # -----------------------------------------------------------------------
 
@@ -1097,7 +1097,7 @@ class BaseBlancoEnv(gym.Env, ABC):
 
         RA/Dec: bin assignment is static across time; cached on `self` after
         the first call. The visibility mask is "has a valid (non-zenith)
-        bin" — RA/Dec features aren't horizon-gated at the bin level since
+        bin" -- RA/Dec features aren't horizon-gated at the bin level since
         the field-to-bin mapping doesn't change with the sky's rotation.
 
         AzEl: recomputed on every call because the field-to-bin mapping
@@ -1118,7 +1118,7 @@ class BaseBlancoEnv(gym.Env, ABC):
                 )
             return self._field_bins_radec, self._field_bins_radec_v_mask
 
-        # AzEl — recompute every step.
+        # AzEl -- recompute every step.
         az, el = ephemerides.equatorial_to_topographic(
             ra=self._ra_arr, dec=self._dec_arr, time=timestamp
         )
@@ -1353,9 +1353,9 @@ class BaseBlancoEnv(gym.Env, ABC):
         __init__. Three kinds of check, dispatched off
         `_feature_requirements(self._survey.filters)`:
 
-          * ('hook', name) — type(self) overrides the named method
-          * ('attr', name) — getattr(self, name) is not None
-          * ('flag', name) — getattr(self, name) is truthy
+          * ('hook', name) -- type(self) overrides the named method
+          * ('attr', name) -- getattr(self, name) is not None
+          * ('flag', name) -- getattr(self, name) is truthy
         """
         cls = type(self)
         issues: list[str] = []
@@ -1398,7 +1398,7 @@ class BaseBlancoEnv(gym.Env, ABC):
         #         f"(found in candidate_feature_names: "
         #         f"{[b for b in self.candidate_feature_names if any(k in b for k in _STALENESS_BASE_KEYS)]}) "
         #         f"but lookups.total_ot_sec is None. This must be the same "
-        #         f"normalization constant the policy was trained with — typically "
+        #         f"normalization constant the policy was trained with -- typically "
         #         f"loaded from the training data directory's total_ot_seconds file."
             # )
     def _is_hook_overridden(self, hook_name: str) -> bool:

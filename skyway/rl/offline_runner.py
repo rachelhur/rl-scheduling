@@ -234,7 +234,7 @@ class OfflineRunner:
         terminated = False
         truncated = False
 
-        # Lightweight per-step schedule records — only ~5 scalars each
+        # Lightweight per-step schedule records -- only ~5 scalars each
         per_night_rows = []
         # Optional obs feature buffers (only populated when save_state_features=True)
         per_night_obs = self._empty_obs_buffer() if self.save_state_features else None

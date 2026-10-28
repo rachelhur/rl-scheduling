@@ -28,19 +28,19 @@ class SurveyProgressTracker:
     """Cumulative per-field-filter visit counts at the survey level.
  
     Three explicit update modes:
-        * `set_counts(arr)` — overwrite running counts (per-night reload,
+        * `set_counts(arr)` -- overwrite running counts (per-night reload,
         telemetry sync, initial seeding).
-        * `increment()` — accumulate one visit (called from
-        * `zero_counts()` — reset all counts to zero.    
+        * `increment()` -- accumulate one visit (called from
+        * `zero_counts()` -- reset all counts to zero.    
         `_record_visit` after each successful observation).
  
     Querying:
-      * `get_filter_progress(filter_idx)` — fractional progress across all fields for a filter
-      * `get_field_progress(field_id)` — fractional progress across all filters for a field
-      * `get_ff_progress(field_id, filter_idx)` — fractional progress for a specific field-filter pair
-      * `get_survey_progress()` — fractional progress across all field-filter pairs.
-      * `raw_counts` — read-only view of the raw counts
-      * `target_counts` — read-only view of the target counts"""
+      * `get_filter_progress(filter_idx)` -- fractional progress across all fields for a filter
+      * `get_field_progress(field_id)` -- fractional progress across all filters for a field
+      * `get_ff_progress(field_id, filter_idx)` -- fractional progress for a specific field-filter pair
+      * `get_survey_progress()` -- fractional progress across all field-filter pairs.
+      * `raw_counts` -- read-only view of the raw counts
+      * `target_counts` -- read-only view of the target counts"""
  
     def __init__(
         self,
@@ -246,7 +246,7 @@ class SurveyProgressTracker:
     def get_incomplete_mask(self) -> np.ndarray:
         """Boolean mask where counts < target. Same shape as raw_counts.
 
-        Returns a writable array — callers (e.g. `_update_action_masks`)
+        Returns a writable array -- callers (e.g. `_update_action_masks`)
         combine it in place with visibility/airmass masks via `&=`.
         """
         return self._counts < self._target_counts

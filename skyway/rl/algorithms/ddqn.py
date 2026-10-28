@@ -88,7 +88,7 @@ class DDQN(AlgorithmBase):
         self._soft_update()
 
     # ----------------------------------------------------------------------- #
-    # Q-learning math — broken out so CQL can reuse it
+    # Q-learning math -- broken out so CQL can reuse it
     # ----------------------------------------------------------------------- #
 
     def _forward_q(self, batch_dict):
