@@ -14,6 +14,16 @@ class Network(str, Enum):
     DUAL_STREAM_MLP = "dual_stream_mlp"
     AUTOREGRESSIVE = "autoregressive"
 
+class Activation(str, Enum):
+    """Activation functions of the networks (rl.registry._ACTIVATION_REGISTRY)."""
+    RELU = "relu"
+    MISH = "mish"
+    SWISH = "swish"
+    GELU = "gelu"
+    LEAKY_RELU = "leaky_relu"
+    TANH = "tanh"
+    SIGMOID = "sigmoid"
+
 class ActionArchitecture(str, Enum):
     PURE_JOINT = "pure_joint"
     HYBRID_MARGINAL = "hybrid_marginal"
@@ -98,6 +108,22 @@ class AcceptanceRule(str, Enum):
             raise ValueError(f"{source} was built with acceptance '{self.value}', but '{wanted.value}' "
                              f"was asked for. Rebuild it or fix data.acceptance.")
 
+
+class Interpolator(str, Enum):
+    """Pooled interpolators of site-conditions seeing and cloud (data.site_conditions.INTERPOLATORS)."""
+    LINEAR = "linear"
+
+class QCGapRule(str, Enum):
+    """Rules that skip or bridge each QC gap (data.site_conditions.QC_GAP_RULES)."""
+    SKIP = "skip"
+
+class SkyInterpolator(str, Enum):
+    """Interpolators of each band's sky residual (data.site_conditions.SKY_INTERPOLATORS)."""
+    PER_BAND = "per_band"
+
+class SurveyDefinitionName(str, Enum):
+    """Survey-definition sources of an online program (survey.definitions.SURVEY_DEFINITION_SOURCES)."""
+    DES_NOMINAL = "des_nominal"
 
 class LookupKeys(str, Enum):
     """Convenient/consistent lookup table names."""

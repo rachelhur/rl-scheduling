@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from skyway.configs.enums import RewardTerm
-from skyway.configs.experiment_schema import RewardConfig, load_and_validate
+from skyway.experiment.schema import RewardConfig, load_and_validate
 from skyway.configs.paths import PACKAGED_MODELS_DIR, workspace
 from skyway.data.rewards import combine_rewards
 

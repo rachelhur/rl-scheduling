@@ -3,7 +3,7 @@ from typing import Callable
 import numpy as np
 
 from skyway.configs.enums import RewardTerm
-from skyway.configs.experiment_schema import RewardConfig
+from skyway.experiment.schema import RewardConfig
 
 
 def expert_action_reward(n_transitions: int) -> np.ndarray:

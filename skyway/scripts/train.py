@@ -10,14 +10,14 @@ from skyway.utils.sys_utils import get_system_device, seed_everything
 from skyway.io.logger_utils import configure_logger
 from skyway.data.dataset import TransitionDataset, TransitionDatasetCache, OfflineDataset
 from skyway.data.feature_cache import FieldFeatureCache, BinFeatureCache
-from skyway.data.splits import resolve_night_split
+from skyway.experiment.splits import resolve_night_split
 from skyway.data.lookup_tables import TrainLookupTables
 from skyway.plotting.training_viz import (
     plot_candidate_feature_distributions, plot_bin_membership,
     plot_global_feature_distributions, plot_train_metrics,
 )
 from skyway.rl.registry import build_algorithm
-from skyway.configs.experiment_schema import ExperimentConfig, load_and_validate, resolve_and_save
+from skyway.experiment.schema import ExperimentConfig, load_and_validate, resolve_and_save
 from skyway.configs.paths import RunPaths, feature_cache_dir, field_feature_cache_dir, lookups_dir, resolve_data_dir, workspace
 from skyway.configs.enums import Algorithm, CheckpointMetric
 

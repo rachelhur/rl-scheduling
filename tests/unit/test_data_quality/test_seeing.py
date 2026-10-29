@@ -3,7 +3,7 @@ from importlib import util
 from pathlib import Path
 import pandas as pd
 from skyway.math import units
-from skyway.configs.experiment_schema import SeeingConfig
+from skyway.experiment.schema import SeeingConfig
 from skyway.data_quality.seeing import Seeing, convert_seeing
 from skyway.telescope import get_telescope
 from skyway.ephemerides.time_utils import standardize_time

@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from skyway.configs.enums import Interpolator, QCGapRule, SkyInterpolator
 from skyway.configs.paths import workspace
 from skyway.data.features.glob_features import get_night_boundaries
 from skyway.data.preprocessing import preprocess_fits
@@ -18,11 +19,11 @@ from skyway.data.site_conditions import (
     INTERPOLATORS,
     QC_GAP_RULES,
     SKY_INTERPOLATORS,
-    SiteConditionsConfig,
     SiteConditionsTimeline,
     build_site_conditions,
 )
 from skyway.ephemerides.ephemerides import blanco_observer
+from skyway.experiment.schema import SiteConditionsConfig
 from skyway.math import units
 
 _START = pd.Timestamp("2016-01-10 02:00:00", tz="UTC")
@@ -230,12 +231,12 @@ class TestSiteConditionsTimeline(unittest.TestCase):
         t = d["timestamp"].to_numpy() + 45.0
         args = (t, [60.0 * units.deg], [-30.0 * units.deg], [np.pi / 2], ["r"])
 
-        with mock.patch.dict(SKY_INTERPOLATORS, constant=Constant):
-            observed = self._night(d, SiteConditionsConfig(sky_interpolator="constant")).observed(*args)
         model = self._night(d, SiteConditionsConfig(sky_source="model")).observed(*args)
-
-        np.testing.assert_allclose([observed.qc_sky[0] - model.qc_sky[0], observed.sky_sd[0],
-                                    observed.sky_distance_min[0]], [0.5, 0.1, 7.0])
+        for name in SkyInterpolator:
+            with self.subTest(name=name), mock.patch.dict(SKY_INTERPOLATORS, {name: Constant}):
+                observed = self._night(d, SiteConditionsConfig(sky_interpolator=name.value)).observed(*args)
+                np.testing.assert_allclose([observed.qc_sky[0] - model.qc_sky[0], observed.sky_sd[0],
+                                            observed.sky_distance_min[0]], [0.5, 0.1, 7.0])
 
     def test_interpolator_is_chosen_by_name(self):
         def latest(t_meas, v_meas, t_query):
@@ -244,11 +245,11 @@ class TestSiteConditionsTimeline(unittest.TestCase):
         d = _frame(_exposure(0, qc_fwhm=1.0, zd=0.0), _exposure(20, qc_fwhm=1.4, zd=0.0))
         t = d["timestamp"].to_numpy()[:1] + 645.0
 
-        with mock.patch.dict(INTERPOLATORS, latest=latest):
-            observed = self._night(d, SiteConditionsConfig(interpolator="latest")).observed(
-                t, [0.0], [0.0], [np.pi / 2], ["i"])
-
-        np.testing.assert_allclose(observed.qc_fwhm, [1.4 * units.arcsec])
+        for name in Interpolator:
+            with self.subTest(name=name), mock.patch.dict(INTERPOLATORS, {name: latest}):
+                observed = self._night(d, SiteConditionsConfig(interpolator=name.value)).observed(
+                    t, [0.0], [0.0], [np.pi / 2], ["i"])
+                np.testing.assert_allclose(observed.qc_fwhm, [1.4 * units.arcsec])
 
 
 def _t(minutes, start=_START):
@@ -439,14 +440,14 @@ class TestSiteConditionsGaps(unittest.TestCase):
     def test_qc_gap_rule_is_chosen_by_name_and_a_bridged_gap_is_interpolated_across(self):
         d = _exposure_gap_then_qc_gap_frame()
 
-        with mock.patch.dict(QC_GAP_RULES, bridge=lambda gap: "bridge"):
-            night = self._night(d, SiteConditionsConfig(qc_gap_rule="bridge"))
-
-        interior = night.gaps[night.gaps["position"] == "interior"]
-        self.assertEqual(list(interior["decision"]), ["skip", "bridge"])
-        self.assertEqual([night.skip_to(_t(30)), night.skip_to(_t(95))], [_t(60), None])
-        np.testing.assert_allclose(self._qc_fwhm(night, [_t(30), _t(95)]),
-                                   np.array([1.0, 1.59290]) * units.arcsec, rtol=1e-5)
+        for name in QCGapRule:
+            with self.subTest(name=name), mock.patch.dict(QC_GAP_RULES, {name: lambda gap: "bridge"}):
+                night = self._night(d, SiteConditionsConfig(qc_gap_rule=name.value))
+                interior = night.gaps[night.gaps["position"] == "interior"]
+                self.assertEqual(list(interior["decision"]), ["skip", "bridge"])
+                self.assertEqual([night.skip_to(_t(30)), night.skip_to(_t(95))], [_t(60), None])
+                np.testing.assert_allclose(self._qc_fwhm(night, [_t(30), _t(95)]),
+                                           np.array([1.0, 1.59290]) * units.arcsec, rtol=1e-5)
 
 
 @pytest.mark.slow

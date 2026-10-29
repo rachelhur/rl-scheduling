@@ -7,7 +7,7 @@ from pathlib import Path
 # Import your domain-specific modules
 from skyway.configs.paths import PACKAGED_MODELS_DIR, RunPaths, workspace
 from skyway.configs.enums import Algorithm
-from skyway.configs.experiment_schema import ExperimentConfig, load_and_validate
+from skyway.experiment.schema import ExperimentConfig, load_and_validate
 from skyway.data.norm_stats import NormStats
 from skyway.rl.registry import _build_bc_policy, _build_q_adapter, build_network
 from skyway.rl.agent import Agent

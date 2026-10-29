@@ -195,7 +195,7 @@ class LiveBlancoEnv(BaseBlancoEnv):
                     field_id,
                 )
                 continue
-            ot = float(self._ot_at_sunset + (int(row.timestamp) - self._sunset_ts))
+            ot = self._ot_now(int(row.timestamp))
             if self.do_filt:
                 filter_idx = int(filter2idx[row.filter])
                 counts[field_id, filter_idx] += 1

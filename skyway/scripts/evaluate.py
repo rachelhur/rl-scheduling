@@ -8,7 +8,7 @@ from matplotlib import pyplot as plt
 from skyway.io.logger_utils import configure_logger
 from skyway.rl.evaluations.evaluator import build_evaluators, plot_metric_distributions_with_ss_overlay
 from skyway.rl.evaluations import survey_metrics as sm
-from skyway.configs.experiment_schema import load_and_validate
+from skyway.experiment.schema import load_and_validate
 from skyway.configs.paths import RunPaths
 import logging
 

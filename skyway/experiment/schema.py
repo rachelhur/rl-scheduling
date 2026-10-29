@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+from datetime import date
 # XXX remove all uses of AliasChoices after confirming deployed model
 # can be re-run with identical output
 from pydantic import AliasChoices, BaseModel, Field, computed_field, field_validator, model_validator, ValidationInfo
@@ -14,7 +15,9 @@ from skyway.configs.constants import _DEFAULT_NORM_MAPPING, _FILTER_DEP_FEATURE_
 from skyway.configs.paths import RunPaths, workspace
 from skyway.configs.constants import _ALLOWED_NORMS_PER_FEATURE, _NORM_TYPES
 from skyway.survey.profiles import DES
-from skyway.data.splits import NightSplit
+from skyway.experiment.held_out_blocks import HELD_OUT_BLOCKS, HeldOutBlock
+from skyway.experiment.splits import NightSplit
+from skyway.math import units
 
 class ActionConstraints(BaseModel):
     sun_el_limit: float = DES.sun_el_limit
@@ -252,7 +255,7 @@ class BaseAlgConfig(BaseModel):
     nlayers: int = 4
     loss_function: LossFunction
     contextual_gating: bool = False
-    activation: str = "relu"
+    activation: Activation = Activation.RELU
     global_enc_dim: Optional[int] = 128
     layernorm: bool = True
 
@@ -291,14 +294,6 @@ class BaseAlgConfig(BaseModel):
                 )
         return self
 
-    @model_validator(mode='after')
-    def validate_activation(self) -> "BaseAlgConfig":
-        # Import here to avoid circular import
-        from skyway.rl.registry import _ACTIVATION_REGISTRY
-        valid_activations = _ACTIVATION_REGISTRY.keys()
-        if self.activation not in valid_activations:
-            raise ValueError(f"activation must be one of {valid_activations}, got {self.activation}")
-        return self
 
 class RewardConfig(BaseModel):
     terms: dict[RewardTerm, float] = Field(
@@ -523,6 +518,83 @@ class TrainConfig(BaseModel):
     #         raise ValueError(f"lr_scheduler must be one of {valid_schedulers}, got {self.lr_scheduler}")
     #     return self
 
+class SiteConditionsConfig(BaseModel):
+    """
+    Source of each truth quantity and the components of the loaded timeline.
+
+    Parameters
+    ----------
+    interpolator : Interpolator
+        Key in data.site_conditions.INTERPOLATORS of the pooled interpolator for seeing and cloud.
+    qc_gap_rule : QCGapRule
+        Key in data.site_conditions.QC_GAP_RULES of the rule that skips or bridges each QC gap. Exposure gaps are
+        always skipped.
+    seeing_source : {'timeline', 'nominal'}
+        Interpolate seeing from the timeline, or use nominal_seeing.
+    nominal_seeing : float
+        Zenith i-band atmospheric seeing used when seeing_source is 'nominal' (in radians).
+    sky_interpolator : SkyInterpolator
+        Key in data.site_conditions.SKY_INTERPOLATORS of the interpolator of each band's sky residual.
+    sky_fit_exclude : list of (date, date)
+        Night ranges, inclusive, left out of the sky interpolator's fit. All other nights are
+        fitting nights. Defaults to the held-out blocks.
+    sky_source : {'timeline', 'model', 'nominal'}
+        Add the interpolated sky residual to the sky model, use the sky model alone, or use
+        nominal_sky as qc_sky.
+    nominal_sky : float
+        qc_sky used when sky_source is 'nominal' (in mag).
+    cloud_source : {'timeline', 'nominal'}
+        Interpolate the cloud c from the timeline, or use nominal_cloud.
+    nominal_cloud : float
+        Cloud c used when cloud_source is 'nominal' (in mag), re-projected as c + k_b (X - 1).
+    """
+
+    interpolator: Interpolator = Interpolator.LINEAR
+    qc_gap_rule: QCGapRule = QCGapRule.SKIP
+    seeing_source: Literal["timeline", "nominal"] = "timeline"
+    nominal_seeing: float = 0.9 * units.arcsec
+    sky_interpolator: SkyInterpolator = SkyInterpolator.PER_BAND
+    sky_fit_exclude: list[tuple[date, date]] = [(b.first, b.last) for b in HELD_OUT_BLOCKS]
+    sky_source: Literal["timeline", "model", "nominal"] = "timeline"
+    nominal_sky: float = 0.0
+    cloud_source: Literal["timeline", "nominal"] = "timeline"
+    nominal_cloud: float = 0.0
+
+
+class OnlineProgramConfig(BaseModel):
+    """
+    Online-RL program: episode sampler, site conditions, held-out blocks, and the stage's reward.
+
+    Parameters
+    ----------
+    k_nights : int
+        Nights per training episode: the partial start night plus k_nights - 1 more DES nights.
+    survey_definition : SurveyDefinitionName
+        Survey-definition source, a key in survey.definitions.SURVEY_DEFINITION_SOURCES.
+    site_conditions : SiteConditionsConfig
+        Source of each truth quantity and the components of the loaded timeline.
+    held_out_blocks : list of HeldOutBlock
+        Nights no training episode starts in or enters; recorded in the resolved config and must equal
+        HELD_OUT_BLOCKS.
+    reward : RewardConfig
+        The stage's reward, unnormalized by default.
+    """
+
+    k_nights: int = Field(default=5, ge=1)
+    survey_definition: SurveyDefinitionName = SurveyDefinitionName.DES_NOMINAL
+    site_conditions: SiteConditionsConfig = Field(default_factory=SiteConditionsConfig)
+    held_out_blocks: list[HeldOutBlock] = Field(default_factory=lambda: list(HELD_OUT_BLOCKS))
+    reward: RewardConfig = Field(default_factory=lambda: RewardConfig(norm=None))
+
+    @field_validator("held_out_blocks")
+    @classmethod
+    def validate_held_out_blocks(cls, v: list[HeldOutBlock]) -> list[HeldOutBlock]:
+        """Refuse blocks other than HELD_OUT_BLOCKS, which the NormStats and sky fits also exclude."""
+        if tuple(v) != HELD_OUT_BLOCKS:
+            raise ValueError(f"held_out_blocks must equal HELD_OUT_BLOCKS {list(HELD_OUT_BLOCKS)}; got {v}.")
+        return v
+
+
 class ExperimentConfig(BaseModel):
     experiment_name: str
     parent_dir: str = "experiments/"
@@ -532,6 +604,7 @@ class ExperimentConfig(BaseModel):
     model: AnyModelConfig = Field(discriminator="algorithm")
     train: TrainConfig
     device: str = 'cuda'
+    online: Optional[OnlineProgramConfig] = None
 
     @field_validator('experiment_name')
     @classmethod

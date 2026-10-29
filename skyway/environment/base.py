@@ -22,7 +22,7 @@ import gymnasium as gym
 from collections import defaultdict
 from skyway import math
 from skyway.configs.enums import RewardTerm
-from skyway.configs.experiment_schema import ActionConstraints, ExperimentConfig, RLAlgConfig
+from skyway.experiment.schema import ActionConstraints, ExperimentConfig, RLAlgConfig
 from skyway.data.rewards import combine_rewards, normalize_rewards, uniformity_inputs
 from skyway.data_quality.sky_brightness import modelled_sky_excess
 from skyway.data_quality.sky_transmission import airmass, extinction_coefficient
@@ -76,6 +76,7 @@ class StateSnapshot:
     filter_idx: int = ZENITH_FILTER_IDX
     counts_cur : Optional[np.ndarray] = None # Can have shape (nfields,) or (nfields, NUM_FILTERS) depending on action space
     last_visit_ot_cur: Optional[np.ndarray] = None    # Can have shape (nfields,) or (nfields, NUM_FILTERS) depending on action space
+    depth_cur: Optional[np.ndarray] = None    # (nfields, NUM_FILTERS) depth in seconds
 
 
 # ---------------------------------------------------------------------------
@@ -286,8 +287,10 @@ class BaseBlancoEnv(gym.Env, ABC):
 
         # Survey progress tracker and last-visit times on the new targets
         target_counts = lookups.target_fidfilt_counts if self.do_filt else lookups.target_fid_counts
-        self._survey_progress_tracker = SurveyProgressTracker(target_counts=target_counts,
-                                                              min_teff=self._band_threshold)
+        self._survey_progress_tracker = SurveyProgressTracker(
+            target_counts=target_counts, min_teff=self._band_threshold,
+            target_depth=lookups.target_fidfilt_counts * lookups.fidfilt_exptime,
+        )
         self._last_visit_ot = np.full(
             self._survey_progress_tracker.raw_counts.shape,
             np.nan, dtype=np.float64,
@@ -362,7 +365,7 @@ class BaseBlancoEnv(gym.Env, ABC):
 
         reward = self._get_rewards()
         terminated = self._episode_terminated()
-        truncated = False
+        truncated = self._episode_truncated()
 
         return self.get_obs(), reward, terminated, truncated, self.get_info()
 
@@ -395,6 +398,16 @@ class BaseBlancoEnv(gym.Env, ABC):
     def _episode_terminated(self) -> bool:
         """Whether the current episode has ended."""
         pass
+
+    def _episode_truncated(self) -> bool:
+        """Whether the episode was cut short by a time limit rather than ended; never by default.
+
+        Returns
+        -------
+        bool
+            False.
+        """
+        return False
 
     # -----------------------------------------------------------------------
     # Optional feature-context hooks. Default to None; subclasses override
@@ -465,6 +478,23 @@ class BaseBlancoEnv(gym.Env, ABC):
                 f"does not match {expected_shape}"
             )
             self._last_visit_ot[:] = snap.last_visit_ot_cur
+        if snap.depth_cur is not None:
+            self._survey_progress_tracker.set_depth(snap.depth_cur)
+
+    def _ot_now(self, ts: float) -> float:
+        """Observing-time (OT) clock at a time of the current night: OT at sunset plus the time since sunset.
+
+        Parameters
+        ----------
+        ts : float
+            Unix timestamp in the current night.
+
+        Returns
+        -------
+        float
+            OT clock in seconds.
+        """
+        return float(self._ot_at_sunset + (ts - self._sunset_ts))
 
     def _record_visit(self, field_id: int, filter_idx: int = None) -> None:
         """Bookkeeping after a successful observation.
@@ -479,7 +509,7 @@ class BaseBlancoEnv(gym.Env, ABC):
         )
         # Field runs time a visit at exposure start, as the offline features do.
         visit_ts = self._step_record['t_start'] if self.field_level else self._ts
-        ot_now = float(self._ot_at_sunset + (visit_ts - self._sunset_ts))
+        ot_now = self._ot_now(visit_ts)
         if self.do_filt:
             self._last_visit_ot[field_id, filter_idx] = ot_now
         else:
@@ -965,7 +995,7 @@ class BaseBlancoEnv(gym.Env, ABC):
                 timestamp=ts, pointing_radec=self._current_pointing_radec(), field_grid=self._field_grid,
                 night_duration_sec=self._sunrise_ts - self._sunset_ts, counts=tracker.raw_counts,
                 targets=tracker.target_counts, last_visit_ot=self._last_visit_ot,
-                ot_now=float(self._ot_at_sunset + (ts - self._sunset_ts)), survey=self._survey,
+                ot_now=self._ot_now(ts), survey=self._survey,
             )
             self._field_feature_cache = (key, feats)
         return self._field_feature_cache[1]
@@ -990,7 +1020,7 @@ class BaseBlancoEnv(gym.Env, ABC):
         visible = self._telescope.visible(
             feats['el'], feats['ha'], self._dec_arr, min(self.airmass_limit, self.airmass_failsafe)
         )
-        sel_valid = self._survey_progress_tracker.get_incomplete_mask() & visible[:, np.newaxis]
+        sel_valid = self._incomplete_mask() & visible[:, np.newaxis]
         self._action_mask = self._apply_field_mask(sel_valid).flatten()
         return self._action_mask
 
@@ -1043,7 +1073,7 @@ class BaseBlancoEnv(gym.Env, ABC):
         if self._has_historical_features:
             bins_per_field, v_mask = self._compute_bin_assignments(timestamp)
             current_counts, target_counts = self._tracker_counts_for_history(tracker)
-            ot_now = self._ot_at_sunset + (self._ts - self._sunset_ts)
+            ot_now = self._ot_now(self._ts)
             # print("dtype:", self._last_visit_ot.dtype,
             #         "nan count:", np.isnan(self._last_visit_ot).sum(),
             #         "sentinel count:", (self._last_visit_ot < -1e17).sum())
@@ -1241,6 +1271,16 @@ class BaseBlancoEnv(gym.Env, ABC):
             ),
         })
 
+    def _incomplete_mask(self) -> np.ndarray:
+        """Field(-filter)s still owed exposures: visit counts below target.
+
+        Returns
+        -------
+        np.ndarray
+            Writable boolean mask, same shape as the tracker's counts.
+        """
+        return self._survey_progress_tracker.get_incomplete_mask()
+
     def _apply_field_mask(self, sel_valid: np.ndarray) -> np.ndarray:
         """Optional hook: drop operator-masked fields from the validity mask.
 
@@ -1280,7 +1320,7 @@ class BaseBlancoEnv(gym.Env, ABC):
             fields_el, astropy_ephem.hour_angle(self._ra_arr, self._ts, self._telescope.site.lon), self._dec_arr, effective_airmass_limit
         )
 
-        sel_valid = self._survey_progress_tracker.get_incomplete_mask()
+        sel_valid = self._incomplete_mask()
         if self.do_filt:
             sel_valid = sel_valid & mask_visibility[:, np.newaxis]
         else:

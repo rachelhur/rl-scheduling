@@ -35,11 +35,11 @@ from skyway.configs.paths import (
 )
 from skyway.ephemerides import ephemerides as _ephemerides
 from skyway.math.interpolate import interpolate_on_sphere
-from skyway.configs.experiment_schema import ActionConstraints, load_and_validate
+from skyway.experiment.schema import ActionConstraints, load_and_validate
 from skyway.data.dataset import TransitionDataset, TransitionDatasetCache
 from skyway.data.feature_cache import FieldFeatureCache, BinFeatureCache
 from skyway.data.norm_stats import NormStats
-from skyway.data.splits import NightSplit
+from skyway.experiment.splits import NightSplit
 from skyway.data.features.normalizations import build_normalizer
 from skyway.data.lookup_tables import LookupTables, TrainLookupTables
 from skyway.environment.historic_env import HistoricBlancoEnv

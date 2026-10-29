@@ -68,16 +68,13 @@ layers = [
     "rl",
     "environment | plotting",
     "data",
+    "experiment",
     "data_quality | survey",
     "telescope | utils",
     "ephemerides | io",
     "math | configs",
 ]
 ignore_imports = [
-    # Known debt: .scratch/package-layering/issues/01-split-experiment-schema-out-of-configs.md
-    "skyway.configs.experiment_schema -> skyway.data.splits",
-    "skyway.configs.experiment_schema -> skyway.survey.profiles",
-    "skyway.configs.experiment_schema -> skyway.rl.registry",
     # Known debt: .scratch/package-layering/issues/02-move-database-seeing-to-live-scheduler.md
     "skyway.data_quality.seeing -> skyway.live_scheduler.database",
 ]

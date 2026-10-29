@@ -3,7 +3,7 @@ import numpy as np
 import logging
 
 from skyway.configs.constants import _FILTER_DEP_FEATURE_NAMES
-from skyway.configs.experiment_schema import NormalizationConfig
+from skyway.experiment.schema import NormalizationConfig
 from skyway.configs.enums import has_filter
 from skyway.survey.profiles import DES, SurveyProfile
 

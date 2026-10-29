@@ -35,6 +35,7 @@ class SurveyProgressTracker:
         * `zero_counts()` -- reset all counts and depth to zero.    
         `_record_visit` after each successful observation).
         * `accrue_depth()` -- add one exposure's depth if its teff is accepted.
+        * `set_depth(arr)` -- overwrite depth (replayed survey state).
  
     Querying:
       * `get_filter_progress(filter_idx)` -- fractional progress across all fields for a filter
@@ -43,7 +44,8 @@ class SurveyProgressTracker:
       * `get_survey_progress()` -- fractional progress across all field-filter pairs.
       * `raw_counts` -- read-only view of the raw counts
       * `target_counts` -- read-only view of the target counts
-      * `depth` -- read-only view of the depth per field-filter"""
+      * `depth` -- read-only view of the depth per field-filter
+      * `get_depth_incomplete_mask()` / `check_depth_completion()` -- depth against target depth"""
  
     def __init__(
         self,
@@ -51,6 +53,7 @@ class SurveyProgressTracker:
         min_teff: np.ndarray,
         initial_counts: Optional[np.ndarray] = None,
         initial_depth: Optional[np.ndarray] = None,
+        target_depth: Optional[np.ndarray] = None,
     ):
         """
         Parameters
@@ -63,6 +66,9 @@ class SurveyProgressTracker:
             Starting visit counts, same shape as target_counts; zeros if None.
         initial_depth : np.ndarray, optional
             Starting depth in seconds, shape (n_fields, n_filters); zeros if None.
+        target_depth : np.ndarray, optional
+            Target depth in seconds (target visits times exposure time), shape (n_fields, n_filters); required by
+            the depth completion queries.
         """
         target_counts = np.asarray(target_counts, dtype=np.int32)
         if target_counts.ndim not in (1, 2):
@@ -89,6 +95,7 @@ class SurveyProgressTracker:
         depth_shape = (len(self._target_counts), len(self._min_teff))
         self._depth = (np.zeros(depth_shape) if initial_depth is None
                        else np.array(initial_depth, dtype=np.float64))   # [n_fields, n_filters]
+        self._target_depth = None if target_depth is None else np.asarray(target_depth, dtype=np.float64)
     
     # properties ------------------------------------------------
 
@@ -158,6 +165,19 @@ class SurveyProgressTracker:
         if teff > self._min_teff[filter_idx]:
             self._depth[field_id, filter_idx] += teff * exptime
 
+    def set_depth(self, depth: np.ndarray) -> None:
+        """Overwrite depth in seconds, shape (n_fields, n_filters).
+
+        Parameters
+        ----------
+        depth : np.ndarray
+            New depth per field-filter.
+        """
+        depth = np.asarray(depth, dtype=np.float64)
+        if depth.shape != self._depth.shape:
+            raise ValueError(f"depth shape {depth.shape} does not match tracker depth shape {self._depth.shape}")
+        self._depth[:] = depth
+
     def copy(self) -> 'SurveyProgressTracker':
         """Return an independent copy (safe to pass to callers that must not mutate live state)."""
         return SurveyProgressTracker(
@@ -165,6 +185,7 @@ class SurveyProgressTracker:
             min_teff=self._min_teff,
             initial_counts=self._counts.copy(),
             initial_depth=self._depth,
+            target_depth=self._target_depth,
         )
 
     # raw queries ------------------------------------------------------
@@ -304,6 +325,26 @@ class SurveyProgressTracker:
     def check_completion(self) -> bool:
         """True iff every cell has met or exceeded its target."""
         return bool(np.all(self._counts >= self._target_counts))
+
+    def get_depth_incomplete_mask(self) -> np.ndarray:
+        """Boolean mask, shape (n_fields, n_filters), where depth is below target depth (completion < 1).
+
+        Returns
+        -------
+        np.ndarray
+            Writable mask; False where the target depth is 0 (not in plan).
+        """
+        return self._depth < self._target_depth
+
+    def check_depth_completion(self) -> bool:
+        """True iff every in-plan field-filter has reached its target depth (completion 1).
+
+        Returns
+        -------
+        bool
+            Whether the survey is complete on depth.
+        """
+        return bool(np.all(self._depth >= self._target_depth))
 
     def dispersion_index(self) -> tuple[np.ndarray, np.ndarray]:
         """Per-filter dispersion of completion, D_b = Var_b(x) / m_b, and its random-visit baseline.

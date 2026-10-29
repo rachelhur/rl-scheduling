@@ -12,7 +12,7 @@ import torch
 from torch.utils.data import DataLoader, Subset, RandomSampler
 
 from skyway.configs.enums import RewardTerm
-from skyway.configs.experiment_schema import ExperimentConfig, RLAlgConfig, SeeingConfig
+from skyway.experiment.schema import ExperimentConfig, RLAlgConfig, SeeingConfig
 from skyway.data.feature_cache import BinFeatureCache, FieldFeatureCache
 from skyway.data.lookup_tables import LookupTables
 from skyway.data.norm_stats import NormStats
@@ -24,12 +24,12 @@ from skyway.ephemerides.time_utils import night_key
 from skyway.configs.constants import _CYCLICAL_FEATURE_NAMES, ZENITH_BIN_NUM, ZENITH_FIELD_ID, ZENITH_FILTER
 
 from skyway.data.features.normalizations import StateNormalizer, build_normalizer_kwargs, setup_feature_names
-from skyway.data.held_out_blocks import training_nights
-from skyway.data.splits import NightSplit, resolve_night_split
+from skyway.experiment.held_out_blocks import training_nights
+from skyway.experiment.splits import NightSplit, resolve_night_split
 from skyway.survey.profiles import DES, SurveyProfile
 from skyway.telescope.base import TelescopeProfile
 from skyway.configs.enums import grid_is_azel, has_filter, is_field_level
-from skyway.configs.experiment_schema import ActionConstraints
+from skyway.experiment.schema import ActionConstraints
 from skyway.data.features.field_features import FieldGrid, build_field_normalizer, expand_field_feature_names, field_norm_stats
 
 logger = logging.getLogger(__name__)

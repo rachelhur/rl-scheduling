@@ -5,7 +5,7 @@ import pytest
 
 from skyway.configs.paths import field_feature_cache_dir, workspace
 from skyway.data.feature_cache import FieldFeatureCache
-from skyway.data.held_out_blocks import is_held_out, training_nights
+from skyway.experiment.held_out_blocks import is_held_out, training_nights
 
 # Held-out blocks, inclusive night ranges.
 _ADR_BLOCKS = [

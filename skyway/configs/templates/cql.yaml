@@ -1,5 +1,5 @@
 # Conservative Q-Learning (CQL) template. Copy, then edit experiment_name and parent_dir.
-# Schema: skyway/configs/experiment_schema.py :: ExperimentConfig
+# Schema: skyway/experiment/schema.py :: ExperimentConfig
 experiment_name: cql_template
 parent_dir: experiments/cql         # runs are written to <parent_dir>/<experiment_name>/run_<timestamp>
 

@@ -14,7 +14,7 @@ import numpy as np
 from pathlib import Path
 from abc import ABC, abstractmethod
 from skyway.configs.constants import WAIT_SIGNAL
-from skyway.configs.experiment_schema import ActionConstraints
+from skyway.experiment.schema import ActionConstraints
 from skyway.data.features.glob_features import get_night_boundaries
 from skyway.environment.live_env import LiveBlancoEnv
 from skyway.ephemerides.time_utils import Clock

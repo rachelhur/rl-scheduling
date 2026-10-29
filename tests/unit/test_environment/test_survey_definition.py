@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from skyway.configs.experiment_schema import ActionConstraints
+from skyway.experiment.schema import ActionConstraints
 from skyway.configs.paths import PACKAGED_MODELS_DIR
 from skyway.data.lookup_tables import LookupTables
 from skyway.environment.offline_env import OfflineBlancoEnv, resolve_observing_windows

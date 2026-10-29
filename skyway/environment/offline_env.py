@@ -291,9 +291,7 @@ class OfflineBlancoEnv(BaseBlancoOfflineEnv):
         if night_idx == 0:
             prev_OT_at_rollover = self._initial_ot_at_sunset
         else:
-            prev_OT_at_rollover = (
-                self._ot_at_sunset + (self._ts - self._sunset_ts)
-            )
+            prev_OT_at_rollover = self._ot_now(self._ts)
         ot_at_sunset = prev_OT_at_rollover - (start_ts - sunset_ts)
 
         cfg = dict(asdict(window), ot_at_sunset=ot_at_sunset)

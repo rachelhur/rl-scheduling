@@ -9,7 +9,7 @@ import numpy as np
 import gymnasium as gym
 
 from skyway.configs.paths import OfflineRunPaths, RunPaths, workspace
-from skyway.configs.experiment_schema import ActionConstraints
+from skyway.experiment.schema import ActionConstraints
 from skyway.rl.agent_factory import AgentFactory
 from skyway.rl.offline_runner import OfflineRunner
 from skyway.data.lookup_tables import LookupTables

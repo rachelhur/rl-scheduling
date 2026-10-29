@@ -31,23 +31,22 @@ from typing import Callable, Iterable, Iterator, Literal, NamedTuple
 import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike
-from pydantic import BaseModel
 
 from skyway.configs.constants import ZENITH_EL
+from skyway.configs.enums import Interpolator, QCGapRule, SkyInterpolator
 from skyway.data.features.glob_features import get_night_boundaries
-from skyway.data.held_out_blocks import HELD_OUT_BLOCKS
 from skyway.data_quality.seeing import convert_seeing
 from skyway.data_quality.sky_brightness import modelled_sky_excess
 from skyway.data_quality.sky_transmission import airmass, extinction_coefficient
 from skyway.data_quality.teff import _QC_SKY_EPOCH_START, teff_from_qc, valid_qc
 from skyway.ephemerides.ephemerides import equatorial_to_galactic
 from skyway.math import units
+from skyway.experiment.schema import SiteConditionsConfig
 from skyway.survey.profiles import DES
 
 __all__ = [
     "build_site_conditions",
     "SiteConditionsTables",
-    "SiteConditionsConfig",
     "INTERPOLATORS",
     "QC_GAP_RULES",
     "SKY_INTERPOLATORS",
@@ -287,8 +286,8 @@ def linear_interpolator(t_meas: np.ndarray, v_meas: np.ndarray, t_query: np.ndar
     return np.interp(t_query, t_meas, v_meas)
 
 
-# Pooled interpolators for seeing and cloud, (t_meas, v_meas, t_query) -> v_query, by config name
-INTERPOLATORS = {"linear": linear_interpolator}
+# Pooled interpolators for seeing and cloud, (t_meas, v_meas, t_query) -> v_query, by config key
+INTERPOLATORS = {Interpolator.LINEAR: linear_interpolator}
 
 
 def skip_every_qc_gap(gap: tuple) -> Literal["skip", "bridge"]:
@@ -308,8 +307,8 @@ def skip_every_qc_gap(gap: tuple) -> Literal["skip", "bridge"]:
     return "skip"
 
 
-# QC-gap rules, (gap row) -> 'skip' | 'bridge', by config name
-QC_GAP_RULES = {"skip": skip_every_qc_gap}
+# QC-gap rules, (gap row) -> 'skip' | 'bridge', by config key
+QC_GAP_RULES = {QCGapRule.SKIP: skip_every_qc_gap}
 
 # Longest distance to a same-band measurement at which the sky residual is read from that band (in s)
 _SAME_BAND_WINDOW = 3600.0
@@ -384,52 +383,9 @@ class PerBandSkyInterpolator:
         return value, np.full_like(t_query, np.nan), distance / 60.0
 
 
-# Sky interpolators, by config name. Each is built at load from the fitting segments and called as
+# Sky interpolators, by config key. Each is built at load from the fitting segments and called as
 # (t_band, v_band, t_all, v_all, t_query, band) -> (value, sd or NaN, distance_min)
-SKY_INTERPOLATORS = {"per_band": PerBandSkyInterpolator}
-
-
-class SiteConditionsConfig(BaseModel):
-    """
-    Source of each truth quantity and the components of the loaded timeline.
-
-    Parameters
-    ----------
-    interpolator : str
-        Name in INTERPOLATORS of the pooled interpolator for seeing and cloud.
-    qc_gap_rule : str
-        Name in QC_GAP_RULES of the rule that skips or bridges each QC gap. Exposure gaps are
-        always skipped.
-    seeing_source : {'timeline', 'nominal'}
-        Interpolate seeing from the timeline, or use nominal_seeing.
-    nominal_seeing : float
-        Zenith i-band atmospheric seeing used when seeing_source is 'nominal' (in radians).
-    sky_interpolator : str
-        Name in SKY_INTERPOLATORS of the interpolator of each band's sky residual.
-    sky_fit_exclude : list of (date, date)
-        Night ranges, inclusive, left out of the sky interpolator's fit. All other nights are
-        fitting nights. Defaults to the held-out blocks.
-    sky_source : {'timeline', 'model', 'nominal'}
-        Add the interpolated sky residual to the sky model, use the sky model alone, or use
-        nominal_sky as qc_sky.
-    nominal_sky : float
-        qc_sky used when sky_source is 'nominal' (in mag).
-    cloud_source : {'timeline', 'nominal'}
-        Interpolate the cloud c from the timeline, or use nominal_cloud.
-    nominal_cloud : float
-        Cloud c used when cloud_source is 'nominal' (in mag), re-projected as c + k_b (X - 1).
-    """
-
-    interpolator: str = "linear"
-    qc_gap_rule: str = "skip"
-    seeing_source: Literal["timeline", "nominal"] = "timeline"
-    nominal_seeing: float = 0.9 * units.arcsec
-    sky_interpolator: str = "per_band"
-    sky_fit_exclude: list[tuple[date, date]] = [(b.first, b.last) for b in HELD_OUT_BLOCKS]
-    sky_source: Literal["timeline", "model", "nominal"] = "timeline"
-    nominal_sky: float = 0.0
-    cloud_source: Literal["timeline", "nominal"] = "timeline"
-    nominal_cloud: float = 0.0
+SKY_INTERPOLATORS = {SkyInterpolator.PER_BAND: PerBandSkyInterpolator}
 
 
 def _skipped_spans(gaps: pd.DataFrame) -> np.ndarray:
@@ -545,6 +501,18 @@ class NightConditions:
 
         self._skipped = _skipped_spans(self.gaps)
         self._segment = _segment_index(self._skipped, self._t)
+
+    @property
+    def skipped(self) -> np.ndarray:
+        """
+        The night's skipped spans, adjacent skipped gaps merged.
+
+        Returns
+        -------
+        np.ndarray
+            (n_spans, 2) array of span [start, end) (Unix s), sorted.
+        """
+        return self._skipped
 
     def skip_to(self, t: float) -> float | None:
         """
@@ -737,7 +705,7 @@ class SiteConditionsTimeline:
     def __init__(self, measurements: pd.DataFrame, gaps: pd.DataFrame, metadata: dict,
                  config: SiteConditionsConfig):
         self.metadata = metadata
-        self._config = config
+        self.config = config
         self._interpolate = INTERPOLATORS[config.interpolator]
         qc_gap_rule = QC_GAP_RULES[config.qc_gap_rule]
         gaps = gaps.assign(decision=[qc_gap_rule(g) if g.kind == "qc" else "skip"
@@ -756,7 +724,7 @@ class SiteConditionsTimeline:
         pd.DataFrame
             One segment's measurements, sorted by 't_mid'.
         """
-        excluded = [(pd.Timestamp(a), pd.Timestamp(b)) for a, b in self._config.sky_fit_exclude]
+        excluded = [(pd.Timestamp(a), pd.Timestamp(b)) for a, b in self.config.sky_fit_exclude]
         for night, m in self._by_night.items():
             if any(a <= night <= b for a, b in excluded):
                 continue
@@ -810,4 +778,4 @@ class SiteConditionsTimeline:
             raise KeyError(night)
         return NightConditions(self._by_night.get(night, self._no_measurements),
                                self._gaps_by_night.get(night, self._no_gaps),
-                               self.metadata, self._config, self._interpolate, self._interpolate_sky)
+                               self.metadata, self.config, self._interpolate, self._interpolate_sky)

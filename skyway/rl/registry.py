@@ -7,9 +7,9 @@ logger = logging.getLogger(__name__)
 import torch
 from torch import nn
 
-from skyway.configs.experiment_schema import ExperimentConfig
+from skyway.experiment.schema import ExperimentConfig
 from skyway.configs.enums import (
-    _AUTOREGRESSIVE_NETWORKS, Algorithm, ActionArchitecture, Network, ActionSpace,
+    _AUTOREGRESSIVE_NETWORKS, Activation, Algorithm, ActionArchitecture, Network, ActionSpace,
     is_autoregressive, grid_is_azel, is_field_level
 )
 from skyway.rl.neural_nets.neural_nets import (
@@ -62,13 +62,13 @@ NETWORK_REGISTRY = {
 }
 
 _ACTIVATION_REGISTRY = {
-    'relu': nn.ReLU,
-    'mish': nn.Mish,
-    'swish': nn.SiLU,
-    'gelu': nn.GELU,
-    'leaky_relu': nn.LeakyReLU,
-    'tanh': nn.Tanh,
-    'sigmoid': nn.Sigmoid,
+    Activation.RELU: nn.ReLU,
+    Activation.MISH: nn.Mish,
+    Activation.SWISH: nn.SiLU,
+    Activation.GELU: nn.GELU,
+    Activation.LEAKY_RELU: nn.LeakyReLU,
+    Activation.TANH: nn.Tanh,
+    Activation.SIGMOID: nn.Sigmoid,
 }
 
 _Q_VALUE_ALGORITHMS = {Algorithm.DQN, Algorithm.DDQN, Algorithm.CQL}
@@ -79,10 +79,10 @@ _Q_VALUE_ALGORITHMS = {Algorithm.DQN, Algorithm.DDQN, Algorithm.CQL}
 # --------------------------------------------------------------------------- #
 
 def get_activation(name: str):
-    key = name.lower()
-    if key not in _ACTIVATION_REGISTRY:
+    try:
+        return _ACTIVATION_REGISTRY[Activation(name.lower())]
+    except ValueError:
         raise ValueError(f"Activation {name} not supported.")
-    return _ACTIVATION_REGISTRY[key]
 
 
 def get_loss_function(name: str, reduction='mean', gamma_focal=2.0, alpha=None):

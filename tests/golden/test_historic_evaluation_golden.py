@@ -5,10 +5,10 @@ from datetime import datetime, timezone
 import numpy as np
 import pytest
 
-from skyway.configs.experiment_schema import load_and_validate
+from skyway.experiment.schema import load_and_validate
 from skyway.configs.paths import OfflineRunPaths, RunPaths, field_feature_cache_dir, lookups_dir, workspace
 from skyway.data.feature_cache import FieldFeatureCache
-from skyway.data.splits import NightSplit
+from skyway.experiment.splits import NightSplit
 from skyway.io.file_io import read_schedule_csv
 from skyway.rl.evaluations.evaluator import build_evaluators
 

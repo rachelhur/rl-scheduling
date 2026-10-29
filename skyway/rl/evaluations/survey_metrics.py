@@ -32,7 +32,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from skyway.configs.experiment_schema import ActionConstraints, ExperimentConfig
+from skyway.experiment.schema import ActionConstraints, ExperimentConfig
 from skyway.configs.paths import OfflineRunPaths, workspace
 from skyway.data.lookup_tables import LookupTables
 from skyway.data.preprocessing import load_and_process_historic_data, preprocess_fits

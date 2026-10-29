@@ -40,7 +40,7 @@ HELD_OUT_BLOCKS = (
 TRAINING_START = date(2013, 11, 1)
 
 
-def is_held_out(night: str | date) -> bool:
+def is_held_out(night: str | date, blocks: Iterable[HeldOutBlock] = HELD_OUT_BLOCKS) -> bool:
     """
     Whether a night falls inside a held-out block.
 
@@ -48,6 +48,8 @@ def is_held_out(night: str | date) -> bool:
     ----------
     night : str or date
         Night date (UTC minus 12 h), as 'YYYY-MM-DD' or a date; not an exposure timestamp.
+    blocks : iterable of HeldOutBlock, optional
+        Held-out blocks; defaults to HELD_OUT_BLOCKS.
 
     Returns
     -------
@@ -55,10 +57,10 @@ def is_held_out(night: str | date) -> bool:
         True if first <= night <= last for some block.
     """
     d = date.fromisoformat(night_key(night))
-    return any(b.first <= d <= b.last for b in HELD_OUT_BLOCKS)
+    return any(b.first <= d <= b.last for b in blocks)
 
 
-def training_nights(nights: Iterable[str | date]) -> list[str]:
+def training_nights(nights: Iterable[str | date], blocks: Iterable[HeldOutBlock] = HELD_OUT_BLOCKS) -> list[str]:
     """
     The training nights among the given nights: from TRAINING_START on, outside every held-out block.
 
@@ -66,6 +68,8 @@ def training_nights(nights: Iterable[str | date]) -> list[str]:
     ----------
     nights : iterable of str or date
         DES night dates (UTC minus 12 h), as 'YYYY-MM-DD' or dates.
+    blocks : iterable of HeldOutBlock, optional
+        Held-out blocks; defaults to HELD_OUT_BLOCKS.
 
     Returns
     -------
@@ -73,4 +77,5 @@ def training_nights(nights: Iterable[str | date]) -> list[str]:
         The training nights as 'YYYY-MM-DD', in input order.
     """
     keys = (night_key(n) for n in nights)
-    return [k for k in keys if k >= TRAINING_START.isoformat() and not is_held_out(k)]
+    blocks = tuple(blocks)
+    return [k for k in keys if k >= TRAINING_START.isoformat() and not is_held_out(k, blocks)]

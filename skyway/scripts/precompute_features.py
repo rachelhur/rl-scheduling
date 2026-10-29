@@ -28,7 +28,7 @@ from skyway.data.preprocessing import find_interruptions, load_and_process_histo
 from skyway.ephemerides import ephemerides
 from skyway.io.logger_utils import configure_logger
 from skyway.configs.constants import _FIELD_FEATURES
-from skyway.configs.experiment_schema import ActionConstraints
+from skyway.experiment.schema import ActionConstraints
 from skyway.data.features.field_features import label_mask_report
 
 logger = logging.getLogger(__name__)

@@ -1,4 +1,4 @@
-from skyway.configs.experiment_schema import ActionConstraints
+from skyway.experiment.schema import ActionConstraints
 from skyway.environment.live_env import LiveBlancoEnv
 
 import numpy as np
