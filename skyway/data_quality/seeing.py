@@ -77,7 +77,7 @@ def convert_seeing(
     """
     Convert seeing from one band and elevation to another band and elevation, wherein the
     atmospheric seeing ~ airmass^(3/5) / wavelength^wavelength_exponent (Kolmogorov: 1/5). For
-    more info, see https://doi.org/10.2172/1574836 Appendix C and ADR 0004.
+    more info, see https://doi.org/10.2172/1574836 Appendix C.
 
     Arguments
     ---------

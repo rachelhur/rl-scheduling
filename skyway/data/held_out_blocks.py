@@ -1,4 +1,4 @@
-"""Held-out blocks of ADR 0003 and the training nights they leave."""
+"""Held-out blocks of nights and the training nights they leave."""
 from __future__ import annotations
 
 from collections.abc import Iterable

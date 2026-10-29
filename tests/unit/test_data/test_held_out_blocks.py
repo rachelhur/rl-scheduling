@@ -7,7 +7,7 @@ from skyway.configs.paths import field_feature_cache_dir, workspace
 from skyway.data.feature_cache import FieldFeatureCache
 from skyway.data.held_out_blocks import is_held_out, training_nights
 
-# ADR 0003, inclusive night ranges.
+# Held-out blocks, inclusive night ranges.
 _ADR_BLOCKS = [
     (date(2015, 1, 5), date(2015, 1, 14)),
     (date(2016, 9, 21), date(2016, 9, 30)),

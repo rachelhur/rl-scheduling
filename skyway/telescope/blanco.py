@@ -81,7 +81,7 @@ _PARAMS = TelescopeParameters(
     # thermal equilibrium between mirror and air, and is an underestimate otherwise.
     instrument_fwhm_arcsec=0.45,
     # Band exponent of the atmospheric FWHM in seeing conversion, fitted to DECam qc_fwhm band ratios with the
-    # instrument term above (ADR 0004); the DES-DM fiducial FWHM keeps the Kolmogorov 1/5.
+    # instrument term above; the DES-DM fiducial FWHM keeps the Kolmogorov 1/5.
     seeing_wavelength_exponent=0.34,
 )
 
