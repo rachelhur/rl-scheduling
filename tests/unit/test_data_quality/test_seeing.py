@@ -3,6 +3,7 @@ from importlib import util
 from pathlib import Path
 import pandas as pd
 from skyway.math import units
+from skyway.configs.experiment_schema import SeeingConfig
 from skyway.data_quality.seeing import Seeing, convert_seeing
 from skyway.telescope import get_telescope
 from skyway.ephemerides.time_utils import standardize_time
@@ -84,3 +85,11 @@ class TestSeeing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_seeing_config_instrument_defaults_match_the_blanco_profile():
+    instrument_fwhm = get_telescope("blanco").parameters.instrument_fwhm_arcsec
+    config = SeeingConfig()
+
+    assert config.from_instrument == instrument_fwhm
+    assert config.to_instrument == instrument_fwhm
