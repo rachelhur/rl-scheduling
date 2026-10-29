@@ -23,6 +23,7 @@ from skyway.math import geometry, units
 from skyway.configs.constants import _CYCLICAL_FEATURE_NAMES, ZENITH_BIN_NUM, ZENITH_FIELD_ID, ZENITH_FILTER
 
 from skyway.data.features.normalizations import StateNormalizer, build_normalizer_kwargs, setup_feature_names
+from skyway.data.held_out_blocks import training_nights
 from skyway.data.splits import NightSplit, resolve_night_split
 from skyway.survey.profiles import DES, SurveyProfile
 from skyway.telescope.base import TelescopeProfile
@@ -1191,3 +1192,30 @@ class TransitionDataset(torch.utils.data.Dataset):
             cand_n,
             self.slew_distances[idx],
         )
+
+
+def fit_training_night_norm_stats(
+    cache: BinFeatureCache | FieldFeatureCache,
+    cfg: ExperimentConfig,
+    lookups: LookupTables,
+) -> NormStats:
+    """
+    NormStats fitted on the cache's training nights only.
+
+    Parameters
+    ----------
+    cache : BinFeatureCache or FieldFeatureCache
+        Feature cache; its nights outside training_nights are dropped before the fit.
+    cfg : ExperimentConfig
+        Experiment config whose features and normalization the stats are fitted for.
+    lookups : LookupTables
+        Lookup tables of the cache's survey.
+
+    Returns
+    -------
+    NormStats
+        Feature and reward normalization parameters of the training nights.
+    """
+    nights = training_nights(cache.global_df['night'].unique())
+    train_cache = cache.filter_nights(nights, label='Training nights')
+    return TransitionDataset(cache=train_cache, cfg=cfg, lookups=lookups, split_role='train').norm_stats

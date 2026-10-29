@@ -35,6 +35,7 @@ from pydantic import BaseModel
 
 from skyway.configs.constants import ZENITH_EL
 from skyway.data.features.glob_features import get_night_boundaries
+from skyway.data.held_out_blocks import HELD_OUT_BLOCKS
 from skyway.data_quality.seeing import convert_seeing
 from skyway.data_quality.sky_brightness import modelled_sky_excess
 from skyway.data_quality.sky_transmission import airmass, extinction_coefficient
@@ -402,7 +403,7 @@ class SiteConditionsConfig(BaseModel):
         Name in SKY_INTERPOLATORS of the interpolator of each band's sky residual.
     sky_fit_exclude : list of (date, date)
         Night ranges, inclusive, left out of the sky interpolator's fit. All other nights are
-        fitting nights.
+        fitting nights. Defaults to the held-out blocks.
     sky_source : {'timeline', 'model', 'nominal'}
         Add the interpolated sky residual to the sky model, use the sky model alone, or use
         nominal_sky as qc_sky.
@@ -419,7 +420,7 @@ class SiteConditionsConfig(BaseModel):
     seeing_source: Literal["timeline", "nominal"] = "timeline"
     nominal_seeing: float = 0.9 * units.arcsec
     sky_interpolator: str = "per_band"
-    sky_fit_exclude: list[tuple[date, date]] = []
+    sky_fit_exclude: list[tuple[date, date]] = [(b.first, b.last) for b in HELD_OUT_BLOCKS]
     sky_source: Literal["timeline", "model", "nominal"] = "timeline"
     nominal_sky: float = 0.0
     cloud_source: Literal["timeline", "nominal"] = "timeline"
