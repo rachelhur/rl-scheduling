@@ -12,6 +12,7 @@ from astropy.time import Time
 
 from skyway.io.file_io import fits_to_df
 from skyway.math import units
+from skyway.ephemerides.time_utils import night_dates
 
 from skyway.configs.paths import workspace
 from skyway.data.lookup_tables import TrainLookupTables
@@ -84,7 +85,7 @@ def _add_timestamp(df):
     # .assign() creates and returns a new df with the added column
     return df.assign(timestamp=t_array.unix.astype(np.int64))
 def _add_night(df):
-    return df.assign(night=(df['datetime'] - pd.Timedelta(hours=12)).dt.date)
+    return df.assign(night=night_dates(df['timestamp'].to_numpy()))
 
 
 def preprocess_fits(fits_path):

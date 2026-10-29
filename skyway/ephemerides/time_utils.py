@@ -1,8 +1,10 @@
 import re
 import warnings
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from dateutil.parser import UnknownTimezoneWarning, parse
-from pandas import Timedelta
+import numpy as np
+from numpy.typing import ArrayLike
+from pandas import Timedelta, to_datetime
 
 
 class Clock:
@@ -230,3 +232,37 @@ def standardize_timedelta(t):
         raise ValueError("Unsupported time format")
 
     return td.total_seconds()
+
+
+def night_dates(timestamps: ArrayLike) -> np.ndarray:
+    """
+    Night date of each time: the UTC date of t - 12 h.
+
+    Parameters
+    ----------
+    timestamps : array-like of float
+        Unix timestamps (s).
+
+    Returns
+    -------
+    np.ndarray of datetime.date
+        Night date per timestamp.
+    """
+    return (to_datetime(np.asarray(timestamps), unit="s", utc=True) - Timedelta(hours=12)).date
+
+
+def night_key(night: str | date) -> str:
+    """
+    Key of a night date: its 'YYYY-MM-DD' string.
+
+    Parameters
+    ----------
+    night : str or date
+        Night date as 'YYYY-MM-DD', a date, or a timestamp at the night's midnight.
+
+    Returns
+    -------
+    str
+        The night as 'YYYY-MM-DD'.
+    """
+    return str(night)[:10]

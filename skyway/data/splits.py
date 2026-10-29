@@ -14,6 +14,8 @@ from typing import List, Optional, Sequence
 
 import numpy as np
 
+from skyway.ephemerides.time_utils import night_key
+
 logger = logging.getLogger(__name__)
 
 _SPLIT_NAMES = ('train', 'val', 'test')
@@ -110,7 +112,7 @@ def _draw(pool: List[str], n_total: int, frac: float, rng) -> List[str]:
         drawn = np.random.choice(np.asarray(pool), size=n_draw, replace=False)
     else:
         drawn = rng.choice(np.asarray(pool), size=n_draw, replace=False)
-    return [str(n) for n in drawn]
+    return [night_key(n) for n in drawn]
 
 
 def _take_explicit(explicit: Sequence[str], pool: List[str], name: str) -> List[str]:
@@ -124,7 +126,7 @@ def _take_explicit(explicit: Sequence[str], pool: List[str], name: str) -> List[
     Returns:
         The requested nights as strings.
     """
-    requested = [str(n) for n in explicit]
+    requested = [night_key(n) for n in explicit]
     pool_set = set(pool)
     missing = [n for n in requested if n not in pool_set]
     if missing:
@@ -167,7 +169,7 @@ def resolve_night_split(
     Returns:
         The resolved NightSplit.
     """
-    all_nights = [str(n) for n in unique_nights]
+    all_nights = [night_key(n) for n in unique_nights]
     n_total = len(all_nights)
     if n_total == 0:
         raise ValueError("resolve_night_split: unique_nights is empty.")

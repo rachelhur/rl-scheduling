@@ -22,6 +22,7 @@ import pandas as pd
 
 from skyway.survey.profiles import DES, SurveyProfile
 from skyway.data.features.glob_features import get_night_boundaries
+from skyway.ephemerides.time_utils import night_dates
 
 import logging
 logger = logging.getLogger(__name__)
@@ -199,10 +200,7 @@ def _normalize(df: pd.DataFrame, survey: SurveyProfile = DES) -> pd.DataFrame:
     out = pd.DataFrame(
         {"field_id": field_id, "filt_idx": filt_idx, "timestamp": timestamp}
     )
-    # Night key: matches fits_io._add_night (datetime - 12h -> date) so night
-    # grouping is consistent with the FITS training lookups.
-    dt = pd.to_datetime(out["timestamp"], unit="s", utc=True)
-    out["night"] = (dt - pd.Timedelta(hours=12)).dt.date
+    out["night"] = night_dates(out["timestamp"].to_numpy())
     return out
 
 

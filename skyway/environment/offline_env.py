@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Optional
 
 import numpy as np
@@ -13,7 +13,7 @@ from skyway.environment.field_mask_schedule import resolve_positional_mask
 from skyway.data.features.glob_features import get_night_boundaries
 from skyway.environment.seeing_model import ConstantSeeingModel, PredictiveSeeingModel
 from skyway.survey.profiles import DES
-from skyway.ephemerides.time_utils import unix_to_datetime
+from skyway.ephemerides.time_utils import night_dates, unix_to_datetime
 
 import logging
 logger = logging.getLogger(__name__)
@@ -80,7 +80,7 @@ def resolve_observing_windows(
                 f"sun_el_limit={sun_el_limit}: sunset {unix_to_datetime(sunset_ts):%Y-%m-%d %H:%M:%S}, "
                 f"sunrise {unix_to_datetime(sunrise_ts):%Y-%m-%d %H:%M:%S} UTC."
             )
-        evening_date = (unix_to_datetime(sunset_ts) - timedelta(hours=12)).date()
+        evening_date = night_dates([sunset_ts])[0]
         return [ObservingWindow(label=f"{evening_date}-window", start_ts=start_ts, end_ts=end_ts,
                      sunset_ts=sunset_ts, sunrise_ts=sunrise_ts)]
 

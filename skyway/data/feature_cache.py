@@ -31,6 +31,7 @@ from skyway.configs.enums import AcceptanceRule
 from skyway.data.features.bin_features import BinFeatureEngineer
 from skyway.data.features.glob_features import GlobalFeatureEngineer
 from skyway.math import geometry
+from skyway.ephemerides.time_utils import night_key
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +101,7 @@ def _nights_in_date_range(night_dts, start_date, end_date) -> List[str]:
         mask &= night_dts >= pd.to_datetime(start_date)
     if end_date is not None:
         mask &= night_dts <= pd.to_datetime(end_date)
-    return night_dts[mask].strftime('%Y-%m-%d').tolist()
+    return [night_key(n) for n in night_dts[mask]]
 
 
 # ---------------------------------------------------------------------------
@@ -241,8 +242,8 @@ class BinFeatureCache:
 
     def log_transition_filter_stats(self, nights, label: str = '') -> None:
         """Log how many transitions would be removed by the time-diff filter for ``nights``."""
-        nights_set = {str(n) for n in nights}
-        mask = self.global_df['night'].astype(str).isin(nights_set)
+        nights_set = {night_key(n) for n in nights}
+        mask = self.global_df['night'].map(night_key).isin(nights_set)
         filtered_df = self.global_df[mask].reset_index(drop=True)
         _get_state_indices(filtered_df, label=label)
 
@@ -253,8 +254,8 @@ class BinFeatureCache:
         DataFrame (0-based), so downstream code sees a self-contained,
         smaller dataset.
         """
-        nights_set = set(str(n) for n in nights)
-        mask = self.global_df['night'].astype(str).isin(nights_set)
+        nights_set = {night_key(n) for n in nights}
+        mask = self.global_df['night'].map(night_key).isin(nights_set)
         filtered_df = self.global_df[mask].reset_index(drop=True)
 
         if len(filtered_df) == 0:
@@ -618,7 +619,7 @@ class FieldFeatureCache:
 
     def log_transition_filter_stats(self, nights, label: str = '') -> None:
         """Log how many transitions the time-diff filter removes for ``nights``."""
-        mask = self.global_df['night'].astype(str).isin({str(n) for n in nights})
+        mask = self.global_df['night'].map(night_key).isin({night_key(n) for n in nights})
         _get_state_indices(self.global_df[mask].reset_index(drop=True), label=label)
 
     def filter_nights(self, nights, label: str = '') -> 'FieldFeatureCache':
@@ -636,7 +637,7 @@ class FieldFeatureCache:
         FieldFeatureCache
             The filtered cache.
         """
-        mask = self.global_df['night'].astype(str).isin({str(n) for n in nights})
+        mask = self.global_df['night'].map(night_key).isin({night_key(n) for n in nights})
         filtered_df = self.global_df[mask].reset_index(drop=True)
         if len(filtered_df) == 0:
             raise ValueError(f"filter_nights: no rows matched nights {set(nights)}")

@@ -48,6 +48,7 @@ def _frame(*exposures):
     d["timestamp"] = d["datetime"].map(pd.Timestamp.timestamp).astype(np.int64)
     d["night"] = (d["datetime"] - pd.Timedelta(hours=12)).dt.date
     d["propid"] = "2012B-0001"
+    d["program"] = "survey"
     return d
 
 

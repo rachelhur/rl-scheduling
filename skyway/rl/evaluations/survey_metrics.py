@@ -43,6 +43,7 @@ from skyway.data_quality.sky_transmission import airmass, extinction_coefficient
 from skyway.data_quality.teff import teff_from_qc, valid_qc
 from skyway.ephemerides import ephemerides
 from skyway.io.file_io import read_schedule_csv
+from skyway.ephemerides.time_utils import night_dates
 from skyway.math import units
 from skyway.math.geometry import angular_separation, blanco_slew_time
 from skyway.rl.evaluations.helpers import calc_airmass, calc_slew_distance
@@ -98,22 +99,6 @@ def resolve_fits_path(cfg: ExperimentConfig) -> Path:
         path = workspace().des_fits
     logger.info(f"Scoring against DES record {path}")
     return path
-
-
-def night_label(timestamps: np.ndarray) -> np.ndarray:
-    """Noon-to-noon observing night of each timestamp.
-
-    Parameters
-    ----------
-    timestamps : np.ndarray
-        Unix timestamps in seconds.
-
-    Returns
-    -------
-    np.ndarray
-        `datetime.date` per timestamp.
-    """
-    return (pd.to_datetime(timestamps, unit="s", utc=True) - pd.Timedelta(hours=12)).date
 
 
 def load_policy_rollout(nights_dir: Path, eval_metrics: dict) -> pd.DataFrame | None:
@@ -180,7 +165,7 @@ def attach_pointing(df: pd.DataFrame, lookups: LookupTables) -> pd.DataFrame:
     if len(out) > 1:
         slew[1:] = calc_slew_distance(radecs[:-1], radecs[1:])
     out["slew_dist"] = slew
-    out["night"] = night_label(out["timestamp"].to_numpy())
+    out["night"] = night_dates(out["timestamp"].to_numpy())
     return out
 
 
@@ -454,7 +439,7 @@ def run_heuristic(windows: pd.DataFrame, lookups: LookupTables, rule: str,
     bands = list(filters)
 
     work = windows.copy()
-    work["night"] = night_label(work["timestamp"].to_numpy())
+    work["night"] = night_dates(work["timestamp"].to_numpy())
     out = []
 
     for night, g in work.sort_values("timestamp").groupby("night"):

@@ -5,6 +5,8 @@ from collections.abc import Iterable
 from datetime import date
 from typing import Literal, NamedTuple
 
+from skyway.ephemerides.time_utils import night_key
+
 
 class HeldOutBlock(NamedTuple):
     """
@@ -52,7 +54,7 @@ def is_held_out(night: str | date) -> bool:
     bool
         True if first <= night <= last for some block.
     """
-    d = date.fromisoformat(str(night)[:10])
+    d = date.fromisoformat(night_key(night))
     return any(b.first <= d <= b.last for b in HELD_OUT_BLOCKS)
 
 
@@ -70,5 +72,5 @@ def training_nights(nights: Iterable[str | date]) -> list[str]:
     list of str
         The training nights as 'YYYY-MM-DD', in input order.
     """
-    nights_iso = (str(n)[:10] for n in nights)
-    return [n for n in nights_iso if date.fromisoformat(n) >= TRAINING_START and not is_held_out(n)]
+    keys = (night_key(n) for n in nights)
+    return [k for k in keys if k >= TRAINING_START.isoformat() and not is_held_out(k)]

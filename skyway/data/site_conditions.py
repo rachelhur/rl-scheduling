@@ -70,7 +70,8 @@ class SiteConditionsTables(NamedTuple):
     ----------
     measurements : pd.DataFrame
         One row per measurement: 'expnum', 'night', 't_mid' (exposure midpoint, Unix s), 'band',
-        'seeing' (radians), 'sky_res' (mag), 'cloud_c' (mag).
+        'seeing' (radians), 'sky_res' (mag), 'cloud_c' (mag), 'program_code' (index into the
+        metadata's 'programs' list of [propid, program] pairs).
     gaps : pd.DataFrame
         One row per gap: 'night', 'start' and 'end' (Unix s), 'kind' ('exposure' or 'qc'), and
         'position' ('head', 'interior', 'tail', or 'whole').
@@ -186,8 +187,8 @@ def build_site_conditions(
     ----------
     df : pd.DataFrame
         Exposure table in the skyway.data.preprocessing.preprocess_fits schema, with 'expnum',
-        'night', 'timestamp', 'exptime', 'filter', 'ra', 'dec', 'zd' (degrees), and 'qc_fwhm'
-        (arcsec), 'qc_sky', 'qc_cloud'.
+        'night', 'timestamp', 'exptime', 'filter', 'ra', 'dec', 'zd' (degrees), 'qc_fwhm'
+        (arcsec), 'qc_sky', 'qc_cloud', 'propid', and 'program'.
     path : str or Path
         Timeline file to write.
     source_fits : str
@@ -224,6 +225,8 @@ def build_site_conditions(
     el = ZENITH_EL - df["zd"].to_numpy(dtype=float) * units.deg
     t_mid = df["timestamp"].to_numpy(dtype=float) + df["exptime"].to_numpy(dtype=float) / 2
     k_b = {b: extinction_coefficient(b, config_path) for b in _BANDS}
+    program_code, programs = pd.factorize(pd.MultiIndex.from_arrays(
+        [df["propid"].astype(str).str.strip(), df["program"].astype(str).str.strip()]))
 
     measurements = pd.DataFrame({
         "expnum": df["expnum"].to_numpy(dtype=np.int64),
@@ -237,6 +240,7 @@ def build_site_conditions(
         ),
         "sky_res": df["qc_sky"].to_numpy(dtype=float) - modelled_sky_excess(t_mid, ra, dec, band, config_path),
         "cloud_c": df["qc_cloud"].to_numpy(dtype=float) - np.array([k_b[b] for b in band]) * (airmass(el) - 1.0),
+        "program_code": program_code.astype(np.int16),
     })
     measurements = measurements[np.isfinite(measurements["seeing"])].sort_values("t_mid", ignore_index=True)
     gaps = _find_gaps(on_sky, on_sky["expnum"].isin(measurements["expnum"]).to_numpy(), gap_threshold, sun_el_limit)
@@ -250,6 +254,7 @@ def build_site_conditions(
         "gap_threshold": gap_threshold,
         "sun_el_limit": sun_el_limit,
         "config_path": None if config_path is None else str(config_path),
+        "programs": [list(p) for p in programs],
     }
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     np.savez(

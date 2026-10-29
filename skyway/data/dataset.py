@@ -19,6 +19,7 @@ from skyway.data.norm_stats import NormStats
 from skyway.data.rewards import combine_rewards, normalize_rewards, reward_norm_stats
 from skyway.ephemerides import ephemerides
 from skyway.math import geometry, units
+from skyway.ephemerides.time_utils import night_key
 
 from skyway.configs.constants import _CYCLICAL_FEATURE_NAMES, ZENITH_BIN_NUM, ZENITH_FIELD_ID, ZENITH_FILTER
 
@@ -1013,7 +1014,7 @@ class TransitionDataset(torch.utils.data.Dataset):
         n_transitions = len(self.next_state_idxs)
         all_idxs = np.arange(n_transitions)
         empty = np.array([], dtype=int)
-        nights = [str(n) for n in self.unique_nights]
+        nights = [night_key(n) for n in self.unique_nights]
 
         if self._split_role is not None:
             if self._split_role not in ('train', 'val', 'test'):
@@ -1038,7 +1039,7 @@ class TransitionDataset(torch.utils.data.Dataset):
                 test_nights=cfg.data.test_nights,
                 test_frac=cfg.data.test_frac,
             )
-            transition_nights = self._df.iloc[self.next_state_idxs - 1]['night'].astype(str).to_numpy()
+            transition_nights = self._df.iloc[self.next_state_idxs - 1]['night'].map(night_key).to_numpy()
             self.train_transition_idxs = np.where(np.isin(transition_nights, self.night_split.train))[0]
             self.val_transition_idxs = np.where(np.isin(transition_nights, self.night_split.val))[0]
             self.test_transition_idxs = np.where(np.isin(transition_nights, self.night_split.test))[0]
