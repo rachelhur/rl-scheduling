@@ -167,6 +167,7 @@ def build_site_conditions(
     path: str | Path,
     source_fits: str = "",
     instrument_fwhm: float = DES.telescope.parameters.instrument_fwhm_arcsec * units.arcsec,
+    wavelength_exponent: float = DES.telescope.parameters.seeing_wavelength_exponent,
     config_path: str | Path | None = None,
     gap_threshold: float = 30.0 * 60.0,
     sun_el_limit: float = DES.sun_el_limit,
@@ -193,6 +194,9 @@ def build_site_conditions(
     instrument_fwhm : float
         Instrument term removed from qc_fwhm in quadrature (in radians). The loaded timeline adds
         the same term back.
+    wavelength_exponent : float
+        Wavelength exponent of the atmospheric seeing in the conversion to the i band. The loaded
+        timeline converts back with the same exponent.
     config_path : str or Path, optional
         Sky brightness configuration file holding the sky model and k_b. Defaults to
         'decam_sky.conf'.
@@ -228,6 +232,7 @@ def build_site_conditions(
         "seeing": convert_seeing(
             df["qc_fwhm"].to_numpy(dtype=float) * units.arcsec, to_band="i", to_el=ZENITH_EL,
             to_instrument=0.0, from_band=band, from_el=el, from_instrument=instrument_fwhm,
+            wavelength_exponent=wavelength_exponent,
         ),
         "sky_res": df["qc_sky"].to_numpy(dtype=float) - modelled_sky_excess(t_mid, ra, dec, band, config_path),
         "cloud_c": df["qc_cloud"].to_numpy(dtype=float) - np.array([k_b[b] for b in band]) * (airmass(el) - 1.0),
@@ -239,6 +244,7 @@ def build_site_conditions(
         "build_date": date.today().isoformat(),
         "source_fits": source_fits,
         "instrument_fwhm": instrument_fwhm,
+        "wavelength_exponent": wavelength_exponent,
         "k_b": k_b,
         "gap_threshold": gap_threshold,
         "sun_el_limit": sun_el_limit,
@@ -500,8 +506,8 @@ class NightConditions:
         The night's rows of the gap table, sorted by 'start', with the 'decision' ('skip' or
         'bridge') of each gap.
     metadata : dict
-        File metadata, holding the 'instrument_fwhm', 'k_b', and sky 'config_path' the
-        measurements were built with.
+        File metadata, holding the 'instrument_fwhm', 'wavelength_exponent', 'k_b', and sky
+        'config_path' the measurements were built with.
     config : SiteConditionsConfig
         Source of each truth quantity.
     interpolate : callable
@@ -524,6 +530,7 @@ class NightConditions:
         self._band = measurements["band"].to_numpy()
         self._sky_res = measurements["sky_res"].to_numpy()
         self._instrument_fwhm = metadata["instrument_fwhm"]
+        self._wavelength_exponent = metadata["wavelength_exponent"]
         self._k_b = metadata["k_b"]
         self._sky_config_path = metadata.get("config_path")
         self._config = config
@@ -661,7 +668,8 @@ class NightConditions:
         else:
             seeing = np.full_like(t, cfg.nominal_seeing)
         qc_fwhm = convert_seeing(seeing, to_band=band, to_el=el, to_instrument=self._instrument_fwhm,
-                                 from_band="i", from_el=ZENITH_EL, from_instrument=0.0)
+                                 from_band="i", from_el=ZENITH_EL, from_instrument=0.0,
+                                 wavelength_exponent=self._wavelength_exponent)
         sky_sd, sky_distance = np.full_like(t, np.nan), np.full_like(t, np.nan)
         if cfg.sky_source == "nominal":
             qc_sky = np.full_like(t, cfg.nominal_sky)

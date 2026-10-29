@@ -89,6 +89,7 @@ class SeeingConfig(BaseModel):
     retention_window: Optional[str] = None
     from_instrument: float = 0.45 # arcsec, BLANCO instrument_fwhm_arcsec
     to_instrument: float = 0.45 # arcsec, BLANCO instrument_fwhm_arcsec
+    wavelength_exponent: float = 0.34 # BLANCO seeing_wavelength_exponent
 
 
 class BaseDataConfig(BaseModel):

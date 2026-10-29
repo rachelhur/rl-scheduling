@@ -824,6 +824,7 @@ def compute_causal_fwhm(night_df, seeing_cfg, survey: SurveyProfile = DES) -> np
         retention_window=seeing_cfg.retention_window,
         from_instrument=seeing_cfg.from_instrument * units.arcsec,
         to_instrument=seeing_cfg.to_instrument * units.arcsec,
+        wavelength_exponent=seeing_cfg.wavelength_exponent,
     )
 
     ts = night_df['timestamp'].to_numpy(dtype=float)

@@ -92,6 +92,7 @@ data:
     retention_window: null
     from_instrument: 0.5
     to_instrument: 0.5
+    wavelength_exponent: 0.2
   state_dim: 39
   candidate_state_dim: 26
   num_candidates: 1863

@@ -34,11 +34,15 @@ _BLANCO = get_telescope("blanco").parameters
 # Contribution of DECam to the PSF
 _DECAM_FWHM = _BLANCO.instrument_fwhm_arcsec * units.arcsec
 
+# Band exponent of the atmospheric FWHM in seeing conversion
+_WAVELENGTH_EXPONENT = _BLANCO.seeing_wavelength_exponent
 
-def kolmogorov_ratio(band: str | ArrayLike, wavelengths: dict[str, float] | None = None) -> float | np.ndarray:
+
+def kolmogorov_ratio(band: str | ArrayLike, wavelengths: dict[str, float] | None = None,
+                     exponent: float = 1 / 5) -> float | np.ndarray:
     """
-    Atmospheric seeing in a band relative to the i band under Kolmogorov turbulence,
-    (lambda_band / lambda_i) ** (-1/5). See https://doi.org/10.2172/1574836 Appendix C.
+    Atmospheric seeing in a band relative to the i band, (lambda_band / lambda_i) ** (-exponent);
+    the default exponent is Kolmogorov turbulence's. See https://doi.org/10.2172/1574836 Appendix C.
 
     Parameters
     ----------
@@ -46,6 +50,8 @@ def kolmogorov_ratio(band: str | ArrayLike, wavelengths: dict[str, float] | None
         Name of filter(s) ('g', 'r', 'i', 'z', or 'Y').
     wavelengths : dict of str to float [None]
         Band wavelengths (in nm). Default is the Blanco profile's filter_wavelengths.
+    exponent : float [1/5]
+        Wavelength exponent of the atmospheric FWHM.
 
     Returns
     -------
@@ -54,7 +60,7 @@ def kolmogorov_ratio(band: str | ArrayLike, wavelengths: dict[str, float] | None
     """
     wavelengths = _BLANCO.filter_wavelengths if wavelengths is None else wavelengths
     lam = np.asarray([wavelengths[b] for b in np.atleast_1d(band)], dtype=float)
-    ratio = (lam / wavelengths["i"]) ** (-1 / 5)
+    ratio = (lam / wavelengths["i"]) ** (-exponent)
     return ratio.item() if np.ndim(band) == 0 else ratio
 
 
@@ -66,11 +72,12 @@ def convert_seeing(
     from_band="i",
     from_el=90 * units.deg,
     from_instrument=_DECAM_FWHM,
+    wavelength_exponent: float = _WAVELENGTH_EXPONENT,
 ):
     """
-    Convert seeing from one band and elevation to another band and elevation assuming a
-    Kolmogorov turbulence model, wherein seeing ~ airmass^(3/5) / wavelength^(1/5). For
-    more info, see https://doi.org/10.2172/1574836 Appendix C.
+    Convert seeing from one band and elevation to another band and elevation, wherein the
+    atmospheric seeing ~ airmass^(3/5) / wavelength^wavelength_exponent (Kolmogorov: 1/5). For
+    more info, see https://doi.org/10.2172/1574836 Appendix C and ADR 0004.
 
     Arguments
     ---------
@@ -90,6 +97,8 @@ def convert_seeing(
     from_instrument : float [Blanco instrument_fwhm_arcsec]
         Component of seeing due to the instrument, summed in quadrature with the
         atmospheric component. Default is the Blanco profile's DECam contribution.
+    wavelength_exponent : float [Blanco seeing_wavelength_exponent]
+        Wavelength exponent of the atmospheric component.
 
     Returns
     -------
@@ -111,7 +120,8 @@ def convert_seeing(
     airmass_factor = (to_am / from_am) ** (3 / 5)
 
     # wavelength conversion factor
-    band_factor = kolmogorov_ratio(to_band) / kolmogorov_ratio(from_band)
+    band_factor = (kolmogorov_ratio(to_band, exponent=wavelength_exponent)
+                   / kolmogorov_ratio(from_band, exponent=wavelength_exponent))
 
     # convert airmass and wavelength contributions and add back instrument contribution
     seeing = np.hypot(seeing * airmass_factor * band_factor, to_instrument)
@@ -139,6 +149,7 @@ class Seeing:
         retention_window=None,
         from_instrument=_DECAM_FWHM,
         to_instrument=_DECAM_FWHM,
+        wavelength_exponent: float = _WAVELENGTH_EXPONENT,
     ):
         """
         Initialize the Seeing container.
@@ -156,6 +167,8 @@ class Seeing:
         to_instrument : float [Blanco instrument_fwhm_arcsec]
             Component of seeing due to the target instrument, summed in quadrature with
             the atmospheric component. Default is expected for DECam
+        wavelength_exponent : float [Blanco seeing_wavelength_exponent]
+            Wavelength exponent of the atmospheric component in band conversion.
         """
         # algorithm parameters
         self.window = standardize_timedelta(window)
@@ -166,6 +179,7 @@ class Seeing:
         )
         self.from_instrument = from_instrument
         self.to_instrument = to_instrument
+        self.wavelength_exponent = wavelength_exponent
 
         # initialize empty storage frames
         self.raw = pd.DataFrame(columns=["date", "seeing", "band", "el"])
@@ -216,6 +230,7 @@ class Seeing:
                     from_el=self.raw["el"].to_numpy(),
                     from_instrument=self.from_instrument,
                     to_instrument=0.0,
+                    wavelength_exponent=self.wavelength_exponent,
                 ),
                 "band": "i",
                 "el": 90 * units.deg,
@@ -351,6 +366,7 @@ class Seeing:
             from_el=90 * units.deg,
             from_instrument=0.0,
             to_instrument=self.to_instrument,
+            wavelength_exponent=self.wavelength_exponent,
         )
 
 

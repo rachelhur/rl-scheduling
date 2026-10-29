@@ -144,7 +144,7 @@ class TestSiteConditionsTimeline(unittest.TestCase):
 
         observed = self._night(d).observed(t, [0.0], [0.0], [40.0 * units.deg], ["g"])
 
-        np.testing.assert_allclose(observed.qc_fwhm, [1.35954 * units.arcsec], rtol=1e-5)
+        np.testing.assert_allclose(observed.qc_fwhm, [1.44500 * units.arcsec], rtol=1e-5)
 
     def test_cloud_reprojects_to_higher_airmass_by_k_b_times_airmass_difference(self):
         d = _frame(_exposure(0, band="z", qc_cloud=0.3, zd=30.0))

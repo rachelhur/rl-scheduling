@@ -91,6 +91,7 @@ data:
     retention_window: null
     from_instrument: 0.5
     to_instrument: 0.5
+    wavelength_exponent: 0.2
   state_dim: 38
   bin_state_dim: 50
   num_bins: 6080

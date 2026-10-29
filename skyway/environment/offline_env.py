@@ -189,6 +189,7 @@ class OfflineBlancoEnv(BaseBlancoOfflineEnv):
         elif initial_fwhm is not None:
             self._seeing_model = ConstantSeeingModel(
                 zenith_seeing=float(initial_fwhm), ref_band=self._survey.seeing_ref_filter,
+                wavelength_exponent=self.cfg.data.seeing.wavelength_exponent,
             )
 
         # Cache prevents double-advancement if _get_night_config

@@ -38,16 +38,18 @@ class ConstantSeeingModel(SeeingModel):
     """
 
     def __init__(self, zenith_seeing: float, ref_band: str = "r",
-                 ref_el: float = None):
+                 ref_el: float = None, wavelength_exponent: float = None):
         self._seeing = float(zenith_seeing)
         self._ref_band = ref_band
         self._ref_el = np.pi / 2 if ref_el is None else float(ref_el)
+        self._wavelength_exponent = wavelength_exponent
 
     def fwhm(self, timestamp: float, band: str = "i", el: float = np.pi / 2) -> float:
+        kwargs = {} if self._wavelength_exponent is None else {"wavelength_exponent": self._wavelength_exponent}
         projected = convert_seeing(
             self._seeing * units.arcsec,
             to_band=band, to_el=el,
-            from_band=self._ref_band, from_el=self._ref_el,
+            from_band=self._ref_band, from_el=self._ref_el, **kwargs,
         )
         return float(projected) / units.arcsec
 
@@ -66,6 +68,7 @@ class PredictiveSeeingModel(SeeingModel):
             retention_window=seeing_cfg.retention_window,
             from_instrument=seeing_cfg.from_instrument * units.arcsec,
             to_instrument=seeing_cfg.to_instrument * units.arcsec,
+            wavelength_exponent=seeing_cfg.wavelength_exponent,
         )
 
     def add(self, *, date, seeing, band, el) -> None:

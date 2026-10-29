@@ -83,6 +83,7 @@ class TelescopeParameters:
     # Delivered PSF                                                        #
     # ------------------------------------------------------------------ #
     instrument_fwhm_arcsec: float | None = None  # arcsec, instrumental contribution summed in quadrature
+    seeing_wavelength_exponent: float | None = None  # atmospheric FWHM ~ lambda^-x when converting between bands
 
     # ------------------------------------------------------------------ #
     # Filter change                                                        #

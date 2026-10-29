@@ -1,20 +1,25 @@
 """Precompute all raw features from a FITS file and save to disk.
 
 Run this once before training to populate the feature cache that
-``run-train`` and ``run-validate`` load from.
+``run-train`` and ``run-eval`` load from.
 
 Usage::
 
-    precompute-features \\
+    precompute-train-features \\
         --fits_path  <path/to/fits>       \\
-        --lookups_dir <path/to/lookups>   \\
-        --outdir     <cache_dir>          \\
+        --data_dir   <data_dir>           \\
         --nside      16                   \\
         --action_space_type [radec|azel]
+
+Lookups are read from ``<data_dir>/lookups``. Add ``--field_features`` for the field cache
+(field_filter runs), or ``--test`` to compute features for the first 1000 exposures without saving them.
 """
 import argparse
 import logging
+import tempfile
 from pathlib import Path
+
+import pandas as pd
 
 from skyway.configs.paths import feature_cache_dir, field_feature_cache_dir, lookups_dir, resolve_data_dir, workspace
 from skyway.data.feature_cache import FieldFeatureCache, BinFeatureCache
@@ -27,6 +32,8 @@ from skyway.configs.experiment_schema import ActionConstraints
 from skyway.data.features.field_features import label_mask_report
 
 logger = logging.getLogger(__name__)
+
+TEST_ROWS = 1000
 
 
 def get_args():
@@ -56,7 +63,9 @@ def get_args():
         help='Logging level (info or debug).'
     )
 
-    parser.add_argument('--test', action='store_true', help='Run in test mode with reduced data.')
+    parser.add_argument('--test', action='store_true',
+                        help=f'Compute features for the first {TEST_ROWS} exposures without saving them (a field '
+                             'cache is built in a temporary directory).')
     parser.add_argument('--field_features', action='store_true',
                         help='Build the standalone field feature cache (field_filter runs) from the FITS archive.')
     parser.add_argument('--interruptions_only', action='store_true',
@@ -90,6 +99,34 @@ def compute_field_cache(outdir: Path, df, lookups, interruptions) -> None:
     logger.info(f"Expert labels outside their own field-level mask: {report}")
 
 
+def load_exposures(fits_path: Path, test: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Processed survey exposures and the interrupted ones, from the FITS archive.
+
+    Parameters
+    ----------
+    fits_path : Path
+        FITS observations file.
+    test : bool
+        Keep only the first `TEST_ROWS` processed exposures; interruptions still cover the whole archive.
+
+    Returns
+    -------
+    df : pd.DataFrame
+        Survey exposures from `load_and_process_historic_data`.
+    interruptions : pd.DataFrame
+        Output of `find_interruptions`.
+    """
+    logger.info(f"Loading the full exposure archive from {fits_path}")
+    archive_df = preprocess_fits(fits_path)
+    df = load_and_process_historic_data(df=archive_df.copy())
+    interruptions = find_interruptions(df, archive_df)
+    logger.info(f"Found {len(interruptions)} survey exposures preceded by other archived exposures.")
+    if test:
+        logger.info(f"Running in test mode: using only the first {TEST_ROWS} rows of data.")
+        df = df.head(TEST_ROWS)
+    return df, interruptions
+
+
 def main():
     args = get_args()
     configure_logger(
@@ -105,15 +142,15 @@ def main():
     lookup_dir = lookups_dir(data_dir)
     outdir = feature_cache_dir(data_dir, args.nside, is_azel)
 
-    logger.info(f"Loading the full exposure archive from {fits_path}")
-    archive_df = preprocess_fits(fits_path)
-    df = load_and_process_historic_data(df=archive_df.copy())
-    interruptions = find_interruptions(df, archive_df)
-    logger.info(f"Found {len(interruptions)} survey exposures preceded by other archived exposures.")
+    df, interruptions = load_exposures(fits_path, test=args.test)
 
     if args.field_features:
-        field_dir = field_feature_cache_dir(data_dir)
-        compute_field_cache(field_dir, df, TrainLookupTables.load_from_dir(lookup_dir), interruptions)
+        lookups = TrainLookupTables.load_from_dir(lookup_dir)
+        if args.test:
+            with tempfile.TemporaryDirectory() as test_dir:
+                compute_field_cache(Path(test_dir), df, lookups, interruptions)
+        else:
+            compute_field_cache(field_feature_cache_dir(data_dir), df, lookups, interruptions)
         return
 
     if args.interruptions_only:
@@ -122,10 +159,6 @@ def main():
         BinFeatureCache.save_interruptions(outdir, interruptions)
         logger.info(f"Wrote interruptions to {outdir}")
         return
-
-    if args.test:
-        logger.info("Running in test mode: using only the first 1000 rows of data.")
-        df = df.head(1000)
 
     logger.info(f"Loading lookup tables from {lookup_dir}")
     lookups = TrainLookupTables.load_from_dir(lookup_dir)

@@ -93,3 +93,9 @@ def test_seeing_config_instrument_defaults_match_the_blanco_profile():
 
     assert config.from_instrument == instrument_fwhm
     assert config.to_instrument == instrument_fwhm
+
+
+def test_seeing_config_wavelength_exponent_default_matches_the_blanco_profile():
+    exponent = get_telescope("blanco").parameters.seeing_wavelength_exponent
+
+    assert SeeingConfig().wavelength_exponent == exponent
