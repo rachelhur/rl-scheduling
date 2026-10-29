@@ -286,7 +286,8 @@ class BaseBlancoEnv(gym.Env, ABC):
 
         # Survey progress tracker and last-visit times on the new targets
         target_counts = lookups.target_fidfilt_counts if self.do_filt else lookups.target_fid_counts
-        self._survey_progress_tracker = SurveyProgressTracker(target_counts=target_counts)
+        self._survey_progress_tracker = SurveyProgressTracker(target_counts=target_counts,
+                                                              min_teff=self._band_threshold)
         self._last_visit_ot = np.full(
             self._survey_progress_tracker.raw_counts.shape,
             np.nan, dtype=np.float64,

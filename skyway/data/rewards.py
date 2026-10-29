@@ -169,10 +169,12 @@ REWARD_TERMS: dict[RewardTerm, Callable[..., np.ndarray]] = {
 def combine_rewards(cfg: RewardConfig, term_inputs: dict[RewardTerm, Callable[[], dict]]) -> np.ndarray:
     """Weighted sum of the configured terms, R = sum_k w_k * R_k (unnormalized).
 
+    Each term's cfg.params entry is passed to its function beside its inputs.
+
     Parameters
     ----------
     cfg : RewardConfig
-        Reward terms and weights.
+        Reward terms, weights, and per-term parameters.
     term_inputs : dict[RewardTerm, Callable[[], dict]]
         Per term, a callable returning that term's keyword arguments.
 
@@ -181,7 +183,8 @@ def combine_rewards(cfg: RewardConfig, term_inputs: dict[RewardTerm, Callable[[]
     np.ndarray
         Unnormalized reward per transition, float32, shape (n_transitions,).
     """
-    R_tot = sum(w * REWARD_TERMS[term](**term_inputs[term]()) for term, w in cfg.terms.items())
+    R_tot = sum(w * REWARD_TERMS[term](**term_inputs[term](), **cfg.params.get(term, {}))
+                for term, w in cfg.terms.items())
     return np.asarray(R_tot, dtype=np.float32)
 
 

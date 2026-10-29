@@ -244,7 +244,7 @@ class LiveBlancoEnv(BaseBlancoEnv):
         """Adopt a merged catalog mid-session, growing field-shaped state.
 
         Rebinds lookups; rebuilds field arrays and the priority mask; grows the
-        survey tracker and last-visit-OT array to the new field count, zero/NaN
+        survey tracker (counts and depth) and last-visit-OT array to the new field count, zero/NaN
         padding appended fields; then refreshes derived state. The trained
         policy is unaffected (action head is bins x filters, not fields).
         """
@@ -257,7 +257,11 @@ class LiveBlancoEnv(BaseBlancoEnv):
         old_counts = self._survey_progress_tracker.raw_counts
         grown = np.zeros(target_counts.shape, dtype=old_counts.dtype)   # [n_fields(, n_filters)]
         grown[:old_n] = old_counts
-        self._survey_progress_tracker = SurveyProgressTracker(target_counts=target_counts)
+        grown_depth = np.zeros((len(target_counts), len(self._band_threshold)))   # [n_fields, n_filters]
+        grown_depth[:old_n] = self._survey_progress_tracker.depth
+        self._survey_progress_tracker = SurveyProgressTracker(target_counts=target_counts,
+                                                              min_teff=self._band_threshold,
+                                                              initial_depth=grown_depth)
         self._survey_progress_tracker.set_counts(grown)
 
         new_ot = np.full(target_counts.shape, np.nan, dtype=np.float64)  # [n_fields(, n_filters)]

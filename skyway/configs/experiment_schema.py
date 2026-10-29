@@ -305,11 +305,20 @@ class RewardConfig(BaseModel):
         default_factory=lambda: {RewardTerm.TEFF: 1.0}, min_length=1
     )
     norm: Literal['minmax'] | None = 'minmax'  # keys of data.rewards.REWARD_NORMS
+    # Per-term keyword arguments of the data.rewards.REWARD_TERMS function, e.g. {slew: {decay_time: 30.0}}
+    params: dict[RewardTerm, dict[str, float]] = Field(default_factory=dict)
 
     @model_validator(mode="before")
     @classmethod
     def validate_terms(cls, v: Any) -> Any:
         return {"terms": {v: 1.0}} if isinstance(v, str) else v
+
+    @model_validator(mode="after")
+    def validate_params(self) -> "RewardConfig":
+        unused = set(self.params) - set(self.terms)
+        if unused:
+            raise ValueError(f"reward.params given for terms not in reward.terms: {sorted(unused)}")
+        return self
 
     # w_slew: float = 1.0
     # w_airmass: float = 1.0

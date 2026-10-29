@@ -1,11 +1,12 @@
 """Survey-wide progress tracking, separated from per-episode visit counters.
  
-`SurveyProgressTracker` tracks survey-wide cumulative visit counts. The
-backing array is either 1D (per-field, when `do_filt=False`) or 2D
+`SurveyProgressTracker` tracks survey-wide cumulative visit counts and depth. The
+counts array is either 1D (per-field, when `do_filt=False`) or 2D
 (per-field-and-filter, when `do_filt=True`); the env owns one tracker
 whose shape matches the configured action space, and feature/feature-mask
 code asks the tracker for derived quantities rather than indexing arrays
-directly.
+directly. Depth (teff times exposure time of accepted exposures, in seconds)
+is always per-field-and-filter.
  
 Lifecycles by env:
  
@@ -25,14 +26,15 @@ import numpy as np
  
  
 class SurveyProgressTracker:
-    """Cumulative per-field-filter visit counts at the survey level.
+    """Cumulative per-field-filter visit counts and depth at the survey level.
  
     Three explicit update modes:
         * `set_counts(arr)` -- overwrite running counts (per-night reload,
         telemetry sync, initial seeding).
         * `increment()` -- accumulate one visit (called from
-        * `zero_counts()` -- reset all counts to zero.    
+        * `zero_counts()` -- reset all counts and depth to zero.    
         `_record_visit` after each successful observation).
+        * `accrue_depth()` -- add one exposure's depth if its teff is accepted.
  
     Querying:
       * `get_filter_progress(filter_idx)` -- fractional progress across all fields for a filter
@@ -40,13 +42,28 @@ class SurveyProgressTracker:
       * `get_ff_progress(field_id, filter_idx)` -- fractional progress for a specific field-filter pair
       * `get_survey_progress()` -- fractional progress across all field-filter pairs.
       * `raw_counts` -- read-only view of the raw counts
-      * `target_counts` -- read-only view of the target counts"""
+      * `target_counts` -- read-only view of the target counts
+      * `depth` -- read-only view of the depth per field-filter"""
  
     def __init__(
         self,
         target_counts: np.ndarray,
+        min_teff: np.ndarray,
         initial_counts: Optional[np.ndarray] = None,
+        initial_depth: Optional[np.ndarray] = None,
     ):
+        """
+        Parameters
+        ----------
+        target_counts : np.ndarray
+            Target visits, shape (n_fields,) or (n_fields, n_filters).
+        min_teff : np.ndarray
+            Minimum accepted teff per filter index, shape (n_filters,).
+        initial_counts : np.ndarray, optional
+            Starting visit counts, same shape as target_counts; zeros if None.
+        initial_depth : np.ndarray, optional
+            Starting depth in seconds, shape (n_fields, n_filters); zeros if None.
+        """
         target_counts = np.asarray(target_counts, dtype=np.int32)
         if target_counts.ndim not in (1, 2):
             raise ValueError(
@@ -67,6 +84,11 @@ class SurveyProgressTracker:
                     f"target_counts shape {self._target_counts.shape}"
                 )
             self._counts = initial_counts.copy()
+
+        self._min_teff = np.asarray(min_teff, dtype=np.float64)   # [n_filters]
+        depth_shape = (len(self._target_counts), len(self._min_teff))
+        self._depth = (np.zeros(depth_shape) if initial_depth is None
+                       else np.array(initial_depth, dtype=np.float64))   # [n_fields, n_filters]
     
     # properties ------------------------------------------------
 
@@ -89,8 +111,9 @@ class SurveyProgressTracker:
     # updates ---------------------------------------------------
         
     def zero_counts(self) -> None:
-        """Reset all counts to zero (targets preserved)"""
+        """Reset all counts and depth to zero (targets preserved)"""
         self._counts.fill(0)
+        self._depth.fill(0.0)
         
     def set_counts(self, counts: np.ndarray) -> None:
         """Overwrite running counts (per-night reload, telemetry sync)."""
@@ -118,11 +141,30 @@ class SurveyProgressTracker:
         idx = self._get_counts_idx(field_id, filter_idx)
         self._counts[idx] += n
 
+    def accrue_depth(self, field_id: int, filter_idx: int, teff: float, exptime: float) -> None:
+        """Add teff * exptime to a field-filter's depth when teff exceeds the filter's minimum accepted teff.
+
+        Parameters
+        ----------
+        field_id : int
+            Exposed field.
+        filter_idx : int
+            Exposed filter.
+        teff : float
+            Effective exposure time ratio of the exposure.
+        exptime : float
+            Exposure time in seconds.
+        """
+        if teff > self._min_teff[filter_idx]:
+            self._depth[field_id, filter_idx] += teff * exptime
+
     def copy(self) -> 'SurveyProgressTracker':
         """Return an independent copy (safe to pass to callers that must not mutate live state)."""
         return SurveyProgressTracker(
             target_counts=self._target_counts.copy(),
+            min_teff=self._min_teff,
             initial_counts=self._counts.copy(),
+            initial_depth=self._depth,
         )
 
     # raw queries ------------------------------------------------------
@@ -146,6 +188,13 @@ class SurveyProgressTracker:
     def target_counts(self) -> np.ndarray:
         """Read-only view of target counts."""
         view = self._target_counts.view()
+        view.flags.writeable = False
+        return view
+
+    @property
+    def depth(self) -> np.ndarray:
+        """Read-only view of depth in seconds, shape (n_fields, n_filters)."""
+        view = self._depth.view()
         view.flags.writeable = False
         return view
  
