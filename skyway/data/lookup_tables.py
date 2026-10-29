@@ -434,10 +434,54 @@ class LookupTables:
             raise ValueError("Must specify either `fields_df` or `fields_path`")
 
         if fields_df is not None:
-            df = fields_df.copy()
+            df = fields_df
         else:
             fields_path = Path(fields_path)
             df = cls._read_fields_file(fields_path)
+
+        if outdir is not None:
+            resolved_dir = Path(outdir).resolve()
+        elif fields_path is not None:
+            resolved_dir = fields_path.parent.resolve()
+        else:
+            resolved_dir = None
+
+        lookups = cls.from_fields_table(df, survey=survey, radec_units=radec_units, dir=resolved_dir)
+
+        if write_to_disk:
+            lookups.write_to_disk(Path(outdir))
+
+        return lookups
+
+    @classmethod
+    def from_fields_table(
+        cls,
+        fields_df: pd.DataFrame,
+        survey: SurveyProfile = DES,
+        radec_units: str = "rad",
+        dir: Optional[Path] = None,
+    ) -> "LookupTables":
+        """Build a LookupTables in memory from a fields table: one row per (field, filter) to observe.
+
+        Columns as in `build_lookups_from_fields`.
+
+        Parameters
+        ----------
+        fields_df : pd.DataFrame
+            Fields table; not modified.
+        survey : SurveyProfile, optional
+            Survey whose filters order the per-filter matrices.
+        radec_units : str, optional
+            Units of `ra`/`dec` in the input: 'rad' or 'deg'.
+        dir : Path, optional
+            Lookup directory recorded on the tables; the working directory when None.
+
+        Returns
+        -------
+        LookupTables
+            Lookups with ra/dec in radians.
+        """
+        df = fields_df.copy()
 
         # Ensure all columns are lowercase ---------------------------------
         df.columns = df.columns.str.lower()
@@ -506,25 +550,13 @@ class LookupTables:
         target_fidfilt_counts = cls._build_target_count_lookup(df, survey)
         fidfilt_exptime = cls._build_exptime_lookup(df, survey)
 
-        if outdir is not None:
-            resolved_dir = Path(outdir).resolve()
-        elif fields_path is not None:
-            resolved_dir = fields_path.parent.resolve()
-        else:
-            resolved_dir = Path.cwd().resolve()
-
-        lookups = cls(
+        return cls(
             fields=fields_lookup,
             target_fidfilt_counts=target_fidfilt_counts,
             fidfilt_exptime=fidfilt_exptime,
-            dir=resolved_dir,
+            dir=dir if dir is not None else Path.cwd().resolve(),
             survey=survey,
         )
-
-        if write_to_disk:
-            lookups.write_to_disk(Path(outdir))
-
-        return lookups
 
     # ------------------------------------------------------------------
     # Validation + derived attributes

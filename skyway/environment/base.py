@@ -45,6 +45,7 @@ from skyway.data.features.glob_features import (
     compute_global_tracker_features,
 )
 from skyway.data.features.normalizations import StateNormalizer, apply_cyclical_features, build_normalizer_kwargs, normalize_timestamp, setup_feature_names
+from skyway.data.lookup_tables import LookupTables
 from skyway.data.norm_stats import NormStats
 from skyway.data.features.field_features import (
     FieldGrid, build_field_normalizer, compute_field_features, expand_field_feature_names, stack_field_features,
@@ -155,7 +156,6 @@ class BaseBlancoEnv(gym.Env, ABC):
         super().__init__()
         # Configuration, Normalizations, and Lookups
         self.cfg = cfg
-        self.lookups = lookups
         self._norm_stats = norm_stats
         self.airmass_limit = constraints_cfg.airmass_limit
         self.airmass_failsafe = constraints_cfg.airmass_failsafe
@@ -169,7 +169,6 @@ class BaseBlancoEnv(gym.Env, ABC):
         self._telescope = telescope if telescope is not None else survey.telescope
         self._survey = survey
         survey.check_telescope(self._telescope)
-        survey.check_lookups(lookups)
 
         # Reward: same terms as the offline dataset, scaled with the training reward stats.
         # _step_record is set by _advance_after_action (None on WAIT).
@@ -214,12 +213,6 @@ class BaseBlancoEnv(gym.Env, ABC):
         )
         self.nbins = len(self.hpGrid.idx_lookup)
 
-        # Field arrays sourced from lookups.fields, the canonical
-        # per-field DataFrame indexed by field_id. The contract that
-        # `field_id` doubles as a 0..N-1 array index is enforced in
-        # LookupTables.__post_init__.
-        self._set_field_arrays(lookups)
-
         # field_filter: candidates are survey fields
         self.field_level = is_field_level(cfg.data.action_space)
         self._field_feature_cache: tuple | None = None
@@ -228,7 +221,6 @@ class BaseBlancoEnv(gym.Env, ABC):
         if self.field_level:
             self.candidate_feature_names = expand_field_feature_names(list(cfg.data.field_features), survey=survey)
             self.candidate_normalizer = build_field_normalizer(self.candidate_feature_names)
-            self._field_grid = FieldGrid(self._ra_arr, self._dec_arr)
 
         # Mutable runtime state -- populated by reset() via _begin_episode
         self._ts: float | None = None
@@ -248,10 +240,6 @@ class BaseBlancoEnv(gym.Env, ABC):
         self._valid_fields_per_bin: dict | None = None
         self._visible_bin_mask: np.ndarray | None = None
 
-        # Coordinate-system-specific caches (RA/Dec mode only). Populated
-        # lazily by _compute_bin_assignments on first use.
-        self._field_bins_radec: np.ndarray | None = None
-        self._field_bins_radec_v_mask: np.ndarray | None = None
         self._bins_membership_arr: list[np.ndarray] | None = None
         self._active_bins_s: np.ndarray | None = None
 
@@ -263,13 +251,8 @@ class BaseBlancoEnv(gym.Env, ABC):
         # until set, so `_get_fwhm` is a no-op for envs that don't use it.
         self._seeing_model: SeeingModel | None = None
 
-        # Survey progress tracker - built once at construction so that concrete subclasses can validate it
-        target_counts = self.lookups.target_fidfilt_counts if self.do_filt else self.lookups.target_fid_counts
-        self._survey_progress_tracker = SurveyProgressTracker(target_counts=target_counts)
-        self._last_visit_ot = np.full(
-            self._survey_progress_tracker.raw_counts.shape,
-            np.nan, dtype=np.float64,
-        )
+        # Survey definition: field arrays, field grid, tracker, last-visit times
+        self.set_survey_definition(lookups)
 
         # Sentinel for inactive bins, written into history features at the
         # tail end of `_calculate_bin_features`. Internal computation uses
@@ -284,6 +267,35 @@ class BaseBlancoEnv(gym.Env, ABC):
 
         # Validation is NOT called here; concrete subclasses call
         # self._validate_feature_config() at the end of their __init__.
+
+    def set_survey_definition(self, lookups: LookupTables) -> None:
+        """Set the survey definition: fields, filters, and target visit counts.
+
+        Checks the lookups against the survey profile, rebuilds the field arrays, the field grid (field-level
+        action spaces), a zeroed survey progress tracker on the new targets, and NaN last-visit times, and
+        clears the RA/Dec bin assignment cache. Call `reset` afterwards to recompute the mask and observation.
+
+        Parameters
+        ----------
+        lookups : LookupTables
+            Lookups holding the survey definition; `fields` is indexed by field_id 0..N-1.
+        """
+        self._survey.check_lookups(lookups)
+        self.lookups = lookups
+        self._set_field_arrays(lookups)
+
+        # Survey progress tracker and last-visit times on the new targets
+        target_counts = lookups.target_fidfilt_counts if self.do_filt else lookups.target_fid_counts
+        self._survey_progress_tracker = SurveyProgressTracker(target_counts=target_counts)
+        self._last_visit_ot = np.full(
+            self._survey_progress_tracker.raw_counts.shape,
+            np.nan, dtype=np.float64,
+        )
+
+        # Coordinate-system-specific caches (RA/Dec mode only). Populated
+        # lazily by _compute_bin_assignments on first use.
+        self._field_bins_radec: np.ndarray | None = None
+        self._field_bins_radec_v_mask: np.ndarray | None = None
 
     def _set_field_arrays(self, lookups) -> None:
         """Populate field-id / RA / Dec arrays from a lookups catalog.
