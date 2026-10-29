@@ -2,7 +2,9 @@
 import warnings
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike
 from skyway.math import units
+from skyway.telescope import get_telescope
 from skyway.ephemerides.time_utils import (
     standardize_time,
     utc_now,
@@ -10,8 +12,10 @@ from skyway.ephemerides.time_utils import (
     unix_to_datetime,
 )
 
-__all__ = ["convert_seeing", "Seeing", "DatabaseSeeing"]
+__all__ = ["kolmogorov_ratio", "convert_seeing", "Seeing", "DatabaseSeeing"]
 
+# Unused (band scaling: kolmogorov_ratio). Values are Morganson et al. (2018) Table 4 FWHM_fid ratios
+# inverted, not the (lambda/780)^(1/5) the per-band comments state.
 # Hardcoded seeing conversion factors between bands
 # Copied from obztak seeing.py, which in turn got them from Eric Neilsen
 # Values are nominally (lambda_i / lambda_j)^(1/5), for effective band center lambda
@@ -25,9 +29,33 @@ _BAND_FACTORS = {
     "Y": 1.0523,  # ( Y (990nm) / i (780nm) ) ** (1/5)
 }
 
-# Hardcoded contribution of DECam to the PSF
-# From obztak seeing.py, which in turn got it from Eric Neilsen
-_DECAM_FWHM = 0.5 * units.arcsec
+_BLANCO = get_telescope("blanco").parameters
+
+# Contribution of DECam to the PSF
+_DECAM_FWHM = _BLANCO.instrument_fwhm_arcsec * units.arcsec
+
+
+def kolmogorov_ratio(band: str | ArrayLike, wavelengths: dict[str, float] | None = None) -> float | np.ndarray:
+    """
+    Atmospheric seeing in a band relative to the i band under Kolmogorov turbulence,
+    (lambda_band / lambda_i) ** (-1/5). See https://doi.org/10.2172/1574836 Appendix C.
+
+    Parameters
+    ----------
+    band : str or list-like of str
+        Name of filter(s) ('g', 'r', 'i', 'z', or 'Y').
+    wavelengths : dict of str to float [None]
+        Band wavelengths (in nm). Default is the Blanco profile's filter_wavelengths.
+
+    Returns
+    -------
+    float or np.ndarray of float
+        Seeing ratio, 1 in the i band.
+    """
+    wavelengths = _BLANCO.filter_wavelengths if wavelengths is None else wavelengths
+    lam = np.asarray([wavelengths[b] for b in np.atleast_1d(band)], dtype=float)
+    ratio = (lam / wavelengths["i"]) ** (-1 / 5)
+    return ratio.item() if np.ndim(band) == 0 else ratio
 
 
 def convert_seeing(
@@ -49,19 +77,19 @@ def convert_seeing(
     seeing : float or list-like of float
         Seeing value to convert.
     to_band : str or list-like of str
-        Target band for conversion ('u', 'g', 'r', 'i', 'z', or 'Y').
+        Target band for conversion ('g', 'r', 'i', 'z', or 'Y').
     to_el : float or list-like of float
         Target elevation for conversion (in radians).
-    to_instrument : float [0.5 * units.arcsec]
+    to_instrument : float [Blanco instrument_fwhm_arcsec]
         Component of seeing due to the target instrument, summed in quadrature with the
-        atmospheric component. Default is nominal DECam contribution.
+        atmospheric component. Default is the Blanco profile's DECam contribution.
     from_band : str or list-like of str ["i"]
-        Original band of the seeing value ('u', 'g', 'r', 'i', 'z', or 'Y').
+        Original band of the seeing value ('g', 'r', 'i', 'z', or 'Y').
     from_el : float or list-like of float [90 * units.deg]
         Original elevation of the seeing value (in radians). Default is zenith.
-    from_instrument : float [0.5 * units.arcsec]
+    from_instrument : float [Blanco instrument_fwhm_arcsec]
         Component of seeing due to the instrument, summed in quadrature with the
-        atmospheric component. Default is nominal DECam contribution.
+        atmospheric component. Default is the Blanco profile's DECam contribution.
 
     Returns
     -------
@@ -83,13 +111,7 @@ def convert_seeing(
     airmass_factor = (to_am / from_am) ** (3 / 5)
 
     # wavelength conversion factor
-    to_band_factor = np.asarray(
-        [_BAND_FACTORS[band] for band in np.atleast_1d(to_band)]
-    )
-    from_band_factor = np.asarray(
-        [_BAND_FACTORS[band] for band in np.atleast_1d(from_band)]
-    )
-    band_factor = (to_band_factor / from_band_factor) ** (-1)
+    band_factor = kolmogorov_ratio(to_band) / kolmogorov_ratio(from_band)
 
     # convert airmass and wavelength contributions and add back instrument contribution
     seeing = np.hypot(seeing * airmass_factor * band_factor, to_instrument)
@@ -128,10 +150,10 @@ class Seeing:
             interpreted as seconds. Str values are parsed as Timedeltas.
         retention_window : float, str, Timedelta [None]
             Time window to retain history for; defaults to 2*window.
-        from_instrument : float [0.5 * units.arcsec]
+        from_instrument : float [Blanco instrument_fwhm_arcsec]
             Instrument component of measured seeing values, summed in quadrature with
             the atmospheric component. Default is expected for qc_fwhm values from DECam
-        to_instrument : float [0.5 * units.arcsec]
+        to_instrument : float [Blanco instrument_fwhm_arcsec]
             Component of seeing due to the target instrument, summed in quadrature with
             the atmospheric component. Default is expected for DECam
         """
@@ -355,10 +377,10 @@ class DatabaseSeeing(Seeing):
             interpreted as seconds. Str values are parsed as Timedeltas.
         retention_window : float, str, Timedelta [None]
             Time window to retain history for; defaults to 2*window.
-        from_instrument : float [0.5 * units.arcsec]
+        from_instrument : float [Blanco instrument_fwhm_arcsec]
             Instrument component of measured seeing values, summed in quadrature with
             the atmospheric component. Default is expected for qc_fwhm values from DECam
-        to_instrument : float [0.5 * units.arcsec]
+        to_instrument : float [Blanco instrument_fwhm_arcsec]
             Component of seeing due to the target instrument, summed in quadrature with
             the atmospheric component. Default is expected for DECam
         """

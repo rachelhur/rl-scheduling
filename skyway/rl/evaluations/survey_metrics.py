@@ -37,9 +37,10 @@ from skyway.configs.paths import OfflineRunPaths, workspace
 from skyway.data.lookup_tables import LookupTables
 from skyway.data.preprocessing import load_and_process_historic_data, preprocess_fits
 from skyway.data.rewards import NOMINAL_EXPTIME
-from skyway.data_quality import teff_des_qc as des_qc
 from skyway.data_quality.seeing import convert_seeing
-from skyway.data_quality.teff import _INSTRUMENT_FWHM, predict_teff
+from skyway.data_quality.sky_brightness import modelled_sky_excess
+from skyway.data_quality.sky_transmission import airmass, extinction_coefficient
+from skyway.data_quality.teff import teff_from_qc, valid_qc
 from skyway.ephemerides import ephemerides
 from skyway.io.file_io import read_schedule_csv
 from skyway.math import units
@@ -249,7 +250,7 @@ class ConditionsSeries:
         d["ra"] = d["ra"].to_numpy() * units.deg
         d["dec"] = d["dec"].to_numpy() * units.deg
 
-        d = d[des_qc.valid_qc(d, exclude_early_epoch=False)].sort_values("timestamp").reset_index(drop=True)
+        d = d[valid_qc(d, exclude_early_epoch=False)].sort_values("timestamp").reset_index(drop=True)
 
         self.n_exposures = len(d)
         self.t = d["timestamp"].to_numpy()
@@ -259,9 +260,8 @@ class ConditionsSeries:
         self.zenith_seeing_i = convert_seeing(
             d["qc_fwhm"].to_numpy() * units.arcsec, to_band="i", to_el=np.pi / 2,
             to_instrument=0.0, from_band=band, from_el=el,
-            from_instrument=_INSTRUMENT_FWHM,
         )
-        self.sky_offset = d["qc_sky"].to_numpy() - des_qc.modelled_sky_excess(
+        self.sky_offset = d["qc_sky"].to_numpy() - modelled_sky_excess(
             self.t, d["ra"].to_numpy(), d["dec"].to_numpy(), band
         )
 
@@ -286,15 +286,14 @@ class ConditionsSeries:
 
         eps_i = nightly_interp(self.t, self.zenith_seeing_i, self.night, t, night, leave_one_out)
         offset = nightly_interp(self.t, self.sky_offset, self.night, t, night, leave_one_out)
-        eps = convert_seeing(eps_i, to_band=band, to_el=np.pi / 2, to_instrument=0.0,
-                             from_band="i", from_el=np.pi / 2, from_instrument=0.0)
+        el = df["el"].to_numpy()
+        qc_fwhm = convert_seeing(eps_i, to_band=band, to_el=el, from_band="i", from_el=np.pi / 2,
+                                 from_instrument=0.0)
 
         ra, dec = df["ra"].to_numpy(), df["dec"].to_numpy()
-        return predict_teff(
-            t, ra, dec, band, el=df["el"].to_numpy(), zenith_seeing=eps,
-            sky_excess=des_qc.modelled_sky_excess(t, ra, dec, band) + offset,
-            cloud=0.0, fwhm_ref=des_qc.fiducial_fwhm(band),
-        )
+        qc_sky = modelled_sky_excess(t, ra, dec, band) + offset
+        qc_cloud = extinction_coefficient(band) * (airmass(el) - 1.0)
+        return teff_from_qc(qc_fwhm, qc_sky, qc_cloud, band)
 
 
 @dataclass
@@ -636,7 +635,7 @@ def score_schedulers(rollouts: dict, record: DESRecord, lookups: LookupTables,
     if "field_id" not in expert and "field" in expert:
         name_to_id = {n: i for i, n in zip(lookups.fields.index, lookups.fields["field"])}
         expert["field_id"] = expert["field"].map(name_to_id)
-    good = des_qc.valid_qc(expert) & (expert["teff"].to_numpy() > MIN_TEFF)
+    good = valid_qc(expert) & (expert["teff"].to_numpy() > MIN_TEFF)
     report.expert_qc = int((~good).sum())
     expert = expert[good].sort_values("timestamp").reset_index(drop=True)
     report.expert_no_field = int(expert["field_id"].isna().sum())

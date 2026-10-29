@@ -4,6 +4,7 @@ from pathlib import Path
 import pandas as pd
 from skyway.math import units
 from skyway.data_quality.seeing import Seeing, convert_seeing
+from skyway.telescope import get_telescope
 from skyway.ephemerides.time_utils import standardize_time
 
 
@@ -33,7 +34,7 @@ class TestSeeing(unittest.TestCase):
                 to_el=90 * units.deg,
                 from_band="g",
                 from_el=60 * units.deg,
-                from_instrument=0.5 * units.arcsec,
+                from_instrument=get_telescope("blanco").parameters.instrument_fwhm_arcsec * units.arcsec,
                 to_instrument=0.0,
             ),
         )

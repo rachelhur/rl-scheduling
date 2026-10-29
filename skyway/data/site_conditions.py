@@ -35,15 +35,10 @@ from pydantic import BaseModel
 
 from skyway.configs.constants import ZENITH_EL
 from skyway.data.features.glob_features import get_night_boundaries
-from skyway.data_quality import teff as tp
-from skyway.data_quality.seeing import _DECAM_FWHM, convert_seeing
-from skyway.data_quality.teff_des_qc import (
-    _QC_SKY_EPOCH_START,
-    fiducial_fwhm,
-    measured_attenuation,
-    modelled_sky_excess,
-    valid_qc,
-)
+from skyway.data_quality.seeing import convert_seeing
+from skyway.data_quality.sky_brightness import modelled_sky_excess
+from skyway.data_quality.sky_transmission import airmass, extinction_coefficient
+from skyway.data_quality.teff import _QC_SKY_EPOCH_START, teff_from_qc, valid_qc
 from skyway.ephemerides.ephemerides import equatorial_to_galactic
 from skyway.math import units
 from skyway.survey.profiles import DES
@@ -171,7 +166,7 @@ def build_site_conditions(
     df: pd.DataFrame,
     path: str | Path,
     source_fits: str = "",
-    instrument_fwhm: float = _DECAM_FWHM,
+    instrument_fwhm: float = DES.telescope.parameters.instrument_fwhm_arcsec * units.arcsec,
     config_path: str | Path | None = None,
     gap_threshold: float = 30.0 * 60.0,
     sun_el_limit: float = DES.sun_el_limit,
@@ -223,7 +218,7 @@ def build_site_conditions(
 
     el = ZENITH_EL - df["zd"].to_numpy(dtype=float) * units.deg
     t_mid = df["timestamp"].to_numpy(dtype=float) + df["exptime"].to_numpy(dtype=float) / 2
-    k_b = {b: tp.extinction_coefficient(b, config_path) for b in _BANDS}
+    k_b = {b: extinction_coefficient(b, config_path) for b in _BANDS}
 
     measurements = pd.DataFrame({
         "expnum": df["expnum"].to_numpy(dtype=np.int64),
@@ -235,7 +230,7 @@ def build_site_conditions(
             to_instrument=0.0, from_band=band, from_el=el, from_instrument=instrument_fwhm,
         ),
         "sky_res": df["qc_sky"].to_numpy(dtype=float) - modelled_sky_excess(t_mid, ra, dec, band, config_path),
-        "cloud_c": df["qc_cloud"].to_numpy(dtype=float) - tp._per_band(k_b, band) * (tp.airmass(el) - 1.0),
+        "cloud_c": df["qc_cloud"].to_numpy(dtype=float) - np.array([k_b[b] for b in band]) * (airmass(el) - 1.0),
     })
     measurements = measurements[np.isfinite(measurements["seeing"])].sort_values("t_mid", ignore_index=True)
     gaps = _find_gaps(on_sky, on_sky["expnum"].isin(measurements["expnum"]).to_numpy(), gap_threshold, sun_el_limit)
@@ -679,14 +674,14 @@ class NightConditions:
             cloud_c = self._in_segments(self._cloud_c, t)
         else:
             cloud_c = np.full_like(t, cfg.nominal_cloud)
-        qc_cloud = cloud_c + tp._per_band(self._k_b, band) * (tp.airmass(el) - 1.0)
+        qc_cloud = cloud_c + np.array([self._k_b[b] for b in np.atleast_1d(band)]) * (airmass(el) - 1.0)
         return ObservedConditions(qc_fwhm, qc_sky, qc_cloud, sky_distance, sky_sd)
 
     def teff(self, t: ArrayLike, ra: ArrayLike, dec: ArrayLike, el: ArrayLike, band: ArrayLike) -> np.ndarray:
         """
         Truth DES-DM teff of exposures, evaluated on their observed conditions.
 
-            tau = 10 ** (-0.8 max(qc_cloud - 0.2, 0)) (fwhm_fid(b) / qc_fwhm) ** 2 10 ** (-0.4 qc_sky)
+            teff = 10 ** (-0.8 max(qc_cloud - 0.2, 0)) (fwhm_fid(b) / qc_fwhm) ** 2 10 ** (-0.4 qc_sky)
 
         Parameters
         ----------
@@ -702,14 +697,11 @@ class NightConditions:
         Returns
         -------
         np.ndarray
-            Exposure time scaling factor tau, one per exposure.
+            Teff, one per exposure.
         """
         band = np.asarray(band)
         observed = self.observed(t, ra, dec, el, band)
-        return tp.predict_teff(
-            t, ra, dec, band, el=el, fwhm=observed.qc_fwhm, sky_excess=observed.qc_sky,
-            attenuation=measured_attenuation(observed.qc_cloud), fwhm_ref=fiducial_fwhm(band),
-        )
+        return teff_from_qc(observed.qc_fwhm, observed.qc_sky, observed.qc_cloud, band)
 
 
 class SiteConditionsTimeline:

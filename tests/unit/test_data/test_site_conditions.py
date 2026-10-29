@@ -12,7 +12,8 @@ import pytest
 from skyway.configs.paths import workspace
 from skyway.data.features.glob_features import get_night_boundaries
 from skyway.data.preprocessing import preprocess_fits
-from skyway.data_quality.teff_des_qc import modelled_sky_excess, teff_from_dataframe
+from skyway.data_quality.sky_brightness import modelled_sky_excess
+from skyway.data_quality.teff import teff_from_qc
 from skyway.data.site_conditions import (
     INTERPOLATORS,
     QC_GAP_RULES,
@@ -26,6 +27,11 @@ from skyway.math import units
 
 _START = pd.Timestamp("2016-01-10 02:00:00", tz="UTC")
 _NIGHT = "2016-01-09"
+
+
+def _teff_from_columns(d):
+    return teff_from_qc(d["qc_fwhm"].to_numpy(dtype=float) * units.arcsec, d["qc_sky"].to_numpy(dtype=float),
+                        d["qc_cloud"].to_numpy(dtype=float), d["filter"].to_numpy())
 
 
 def _exposure(minutes, band="i", qc_fwhm=1.0, zd=30.0, ra=60.0, dec=-30.0, exptime=90.0,
@@ -109,7 +115,7 @@ class TestSiteConditionsTimeline(unittest.TestCase):
         np.testing.assert_allclose(observed.sky_distance_min, np.zeros(6))
         self.assertTrue(np.isnan(observed.sky_sd).all())
 
-    def test_teff_at_own_exposure_equals_teff_from_dataframe(self):
+    def test_teff_at_own_exposure_equals_teff_from_qc(self):
         d = _frame(
             _exposure(0, band="g", qc_fwhm=1.3, qc_sky=0.6, qc_cloud=0.05, zd=20.0, ra=50.0),
             _exposure(10, band="r", qc_fwhm=0.9, qc_sky=0.1, qc_cloud=0.4, zd=45.0, ra=70.0),
@@ -120,7 +126,7 @@ class TestSiteConditionsTimeline(unittest.TestCase):
 
         teff = self._observed_at_own_exposures(d, query="teff")
 
-        np.testing.assert_allclose(teff, teff_from_dataframe(d))
+        np.testing.assert_allclose(teff, _teff_from_columns(d))
 
     def test_seeing_is_linear_in_time_between_measurements_and_held_outside(self):
         d = _frame(_exposure(0, qc_fwhm=1.0, zd=0.0), _exposure(20, qc_fwhm=1.4, zd=0.0))
@@ -130,7 +136,7 @@ class TestSiteConditionsTimeline(unittest.TestCase):
 
         observed = self._night(d).observed(t, np.zeros(3), np.zeros(3), np.full(3, np.pi / 2), ["i"] * 3)
 
-        np.testing.assert_allclose(observed.qc_fwhm, np.array([1.0, 1.19634, 1.4]) * units.arcsec, rtol=1e-5)
+        np.testing.assert_allclose(observed.qc_fwhm, np.array([1.0, 1.19716, 1.4]) * units.arcsec, rtol=1e-5)
 
     def test_seeing_reprojects_to_band_and_elevation(self):
         d = _frame(_exposure(0, band="i", qc_fwhm=1.0, zd=0.0))
@@ -138,7 +144,7 @@ class TestSiteConditionsTimeline(unittest.TestCase):
 
         observed = self._night(d).observed(t, [0.0], [0.0], [40.0 * units.deg], ["g"])
 
-        np.testing.assert_allclose(observed.qc_fwhm, [1.34180 * units.arcsec], rtol=1e-5)
+        np.testing.assert_allclose(observed.qc_fwhm, [1.35954 * units.arcsec], rtol=1e-5)
 
     def test_cloud_reprojects_to_higher_airmass_by_k_b_times_airmass_difference(self):
         d = _frame(_exposure(0, band="z", qc_cloud=0.3, zd=30.0))
@@ -188,7 +194,7 @@ class TestSiteConditionsTimeline(unittest.TestCase):
 
         observed = self._night(d, config).observed(t, [0.0], [0.0], [np.pi / 2], ["i"])
 
-        np.testing.assert_allclose(observed.qc_fwhm, [0.86023 * units.arcsec], rtol=1e-5)
+        np.testing.assert_allclose(observed.qc_fwhm, [0.83217 * units.arcsec], rtol=1e-5)
 
     def test_nominal_cloud_returns_its_configured_value_reprojected(self):
         d = _frame(_exposure(0, qc_cloud=0.9, zd=0.0))
@@ -420,7 +426,7 @@ class TestSiteConditionsGaps(unittest.TestCase):
             _exposure(10, ra=115.4, dec=-23.3),
             _exposure(20, qc_sky=99.0),
             _exposure(30, band="u"),
-            _exposure(40, qc_fwhm=0.48),
+            _exposure(40, qc_fwhm=0.43),
             _exposure(50, ra=115.4, dec=-23.3),
             _exposure(60),
         )
@@ -439,7 +445,7 @@ class TestSiteConditionsGaps(unittest.TestCase):
         self.assertEqual(list(interior["decision"]), ["skip", "bridge"])
         self.assertEqual([night.skip_to(_t(30)), night.skip_to(_t(95))], [_t(60), None])
         np.testing.assert_allclose(self._qc_fwhm(night, [_t(30), _t(95)]),
-                                   np.array([1.0, 1.59262]) * units.arcsec, rtol=1e-5)
+                                   np.array([1.0, 1.59290]) * units.arcsec, rtol=1e-5)
 
 
 @pytest.mark.slow
@@ -479,9 +485,9 @@ class TestSiteConditionsTimelineOnRealSeason(unittest.TestCase):
         for rows, observed in self._observed_at_sampled_kept_exposures():
             np.testing.assert_allclose(observed.qc_sky, rows["qc_sky"].to_numpy(dtype=float))
 
-    def test_teff_at_sampled_kept_exposures_equals_teff_from_dataframe(self):
+    def test_teff_at_sampled_kept_exposures_equals_teff_from_qc(self):
         for rows, teff in self._observed_at_sampled_kept_exposures("teff"):
-            np.testing.assert_allclose(teff, teff_from_dataframe(rows.assign(filter=rows["filter"].astype(str).str.strip())))
+            np.testing.assert_allclose(teff, _teff_from_columns(rows.assign(filter=rows["filter"].astype(str).str.strip())))
 
     def test_no_query_outside_skipped_gaps_returns_nan(self):
         for night in pd.to_datetime(self.measurements["night"]).unique():

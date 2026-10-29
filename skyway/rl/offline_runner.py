@@ -9,7 +9,7 @@ import gc
 import pickle
 from pathlib import Path
 
-from skyway.data_quality.teff import airmass
+from skyway.data_quality.sky_transmission import airmass
 from skyway.ephemerides import ephemerides
 from skyway.ephemerides.time_utils import unix_to_datetime
 from skyway.configs.constants import *

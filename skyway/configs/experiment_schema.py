@@ -87,8 +87,8 @@ class SeeingConfig(BaseModel):
     """
     window: str = "15m"
     retention_window: Optional[str] = None
-    from_instrument: float = 0.5 # arcsec
-    to_instrument: float = 0.5 # arcsec
+    from_instrument: float = 0.45 # arcsec, BLANCO instrument_fwhm_arcsec
+    to_instrument: float = 0.45 # arcsec, BLANCO instrument_fwhm_arcsec
 
 
 class BaseDataConfig(BaseModel):

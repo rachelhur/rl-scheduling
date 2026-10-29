@@ -73,9 +73,13 @@ _PARAMS = TelescopeParameters(
     # Effective wavelength centres (nm): g~475, r~638, i~775, z~919, Y~988
     # VR is a wide Vr filter used by programmes like DESGW (gravitational waves).
     filters=("g", "r", "i", "z", "Y", "VR", "N964"),
-    # Wavelengths (nm) used by features and seeing, from obztak seeing.py:
-    # https://github.com/kadrlica/obztak/blob/c28fab23b09bcff1cf46746eae4ec7e40aeb7f7a/obztak/seeing.py#L22
-    filter_wavelengths={"g": 480, "r": 640, "i": 780, "z": 920, "Y": 990},
+    # Wavelengths (nm) used by features, seeing conversion, and the DES-DM fiducial FWHM
+    # Y = 1000 (obztak: 990) is fitted to the DES-DM teff column; with these values the Kolmogorov fiducial
+    # FWHM of Morganson et al. (2018) section 4.7 reproduces it to within 1e-4 dex in every band.
+    filter_wavelengths={"g": 480, "r": 640, "i": 780, "z": 920, "Y": 1000},
+    # Instrumental contribution to the delivered PSF FWHM, Neilsen et al. (2019) figs 7, 36, 37; assumes
+    # thermal equilibrium between mirror and air, and is an underestimate otherwise.
+    instrument_fwhm_arcsec=0.45,
 )
 
 # ------------------------------------------------------------------ #

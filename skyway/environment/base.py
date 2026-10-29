@@ -24,7 +24,9 @@ from skyway import math
 from skyway.configs.enums import RewardTerm
 from skyway.configs.experiment_schema import ActionConstraints, ExperimentConfig, RLAlgConfig
 from skyway.data.rewards import combine_rewards, normalize_rewards, uniformity_inputs
-from skyway.data_quality.teff import predict_teff
+from skyway.data_quality.sky_brightness import modelled_sky_excess
+from skyway.data_quality.sky_transmission import airmass, extinction_coefficient
+from skyway.data_quality.teff import teff_from_qc
 from skyway.survey.profiles import DES, SurveyProfile
 from skyway.data.features.bin_features import (
     # Shared per-timestep helpers -- single source of truth for bin features.
@@ -705,7 +707,8 @@ class BaseBlancoEnv(gym.Env, ABC):
         }
 
     def _predict_teff(self, s: dict) -> float:
-        """Model teff at exposure start, with the env's seeing model for the delivered FWHM.
+        """Model DES-DM teff at exposure start: delivered FWHM from the env's seeing model, sky from the sky model,
+        and qc_cloud from clean-air extinction k (X - 1).
 
         Parameters
         ----------
@@ -715,15 +718,17 @@ class BaseBlancoEnv(gym.Env, ABC):
         Returns
         -------
         float
-            Predicted effective exposure time factor tau.
+            Predicted teff.
         """
         if self._seeing_model is None:
             raise ValueError("teff reward requires a seeing model in the environment.")
         band = self.idx2filter[s['filter_idx']]
         ra, dec = self._ra_arr[s['field_id']], self._dec_arr[s['field_id']]
         _, el = ephemerides.equatorial_to_topographic(ra=ra, dec=dec, time=s['t_start'])
-        fwhm = self._seeing_model.fwhm(s['t_start'], band=band, el=el) * units.arcsec
-        return float(predict_teff(time=s['t_start'], ra=ra, dec=dec, band=band, el=el, fwhm=fwhm))
+        qc_fwhm = self._seeing_model.fwhm(s['t_start'], band=band, el=el) * units.arcsec
+        qc_sky = modelled_sky_excess(s['t_start'], ra, dec, band)
+        qc_cloud = extinction_coefficient(band) * (airmass(el) - 1.0)
+        return float(teff_from_qc(qc_fwhm, qc_sky, qc_cloud, band))
 
     def _calculate_global_features(self) -> list:
         """Compute the global feature vector for the current state.

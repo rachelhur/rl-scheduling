@@ -80,6 +80,11 @@ class TelescopeParameters:
     filter_wave_norm: float = 1000.0  # nm, divisor that scales wavelengths into features
 
     # ------------------------------------------------------------------ #
+    # Delivered PSF                                                        #
+    # ------------------------------------------------------------------ #
+    instrument_fwhm_arcsec: float | None = None  # arcsec, instrumental contribution summed in quadrature
+
+    # ------------------------------------------------------------------ #
     # Filter change                                                        #
     # ------------------------------------------------------------------ #
     filter_change_time: float = 0.0  # seconds
