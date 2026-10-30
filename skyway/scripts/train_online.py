@@ -18,11 +18,10 @@ from functools import partial
 
 from skyway.configs.enums import is_field_level
 from skyway.configs.paths import field_feature_cache_dir, lookups_dir, resolve_data_dir, workspace
-from skyway.data.dataset import fit_training_night_norm_stats
+from skyway.data.dataset import fit_training_night_norm_stats, global_feature_names
 from skyway.data.feature_cache import FieldFeatureCache
 from skyway.data.features.field_features import expand_field_feature_names
 from skyway.data.features.glob_features import GLOBAL_FEATURE_RANGES, global_norm_stats
-from skyway.data.features.normalizations import build_normalizer_kwargs, setup_feature_names
 from skyway.data.lookup_tables import TrainLookupTables
 from skyway.data.norm_stats import NormStats
 from skyway.data.site_conditions import SiteConditionsTimeline
@@ -52,14 +51,6 @@ def get_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def global_feature_names(cfg: ExperimentConfig) -> list[str]:
-    """Expanded global feature names of the env's observation, in order."""
-    norm_kwargs = build_normalizer_kwargs(cfg.data.norm, survey=DES)
-    names, _ = setup_feature_names(cfg.data.global_features, [], norm_kwargs["cyclical_feature_names"],
-                                   norm_kwargs["do_cyclical_norm"], do_filt=True, survey=DES)
-    return names
-
-
 def _has_constant_range(name: str) -> bool:
     """Whether an expanded or base global feature name has its base in GLOBAL_FEATURE_RANGES."""
     return any(name == b or name.startswith(f"{b}_") for b in GLOBAL_FEATURE_RANGES)
@@ -85,7 +76,7 @@ def with_observation_dims(cfg: ExperimentConfig) -> ExperimentConfig:
     return cfg.model_copy(update={"data": data})
 
 
-def fit_norm_stats(cfg: ExperimentConfig, lookups: TrainLookupTables) -> NormStats:
+def fit_norm_stats(cfg: ExperimentConfig) -> NormStats:
     """
     NormStats of the env's observation: fitted on the field feature cache's training nights for the global features
     the cache holds, constant ranges (`global_norm_stats`) for the rest, and constant field-feature ranges.
@@ -94,8 +85,6 @@ def fit_norm_stats(cfg: ExperimentConfig, lookups: TrainLookupTables) -> NormSta
     ----------
     cfg : ExperimentConfig
         Field-level experiment config.
-    lookups : TrainLookupTables
-        Lookup tables of the cache's survey.
 
     Returns
     -------
@@ -108,7 +97,7 @@ def fit_norm_stats(cfg: ExperimentConfig, lookups: TrainLookupTables) -> NormSta
     fit_data = cfg.data.model_copy(update=dict(
         global_features=[f for f in cfg.data.global_features if not _has_constant_range(f)],
         condition_forecasters=None))
-    fitted = fit_training_night_norm_stats(cache, cfg.model_copy(update={"data": fit_data}), lookups)
+    fitted = fit_training_night_norm_stats(cache, cfg.model_copy(update={"data": fit_data}))
     return fitted.with_global_stats(global_norm_stats([n for n in global_feature_names(cfg) if _has_constant_range(n)]))
 
 
@@ -140,7 +129,7 @@ def main() -> None:
                                               acceptance=cfg.data.acceptance)
     timeline = SiteConditionsTimeline.load(workspace().site_conditions, config=cfg.online.site_conditions)
     schedule = load_expert_schedule(timeline)
-    norm_stats = fit_norm_stats(cfg, lookups)
+    norm_stats = fit_norm_stats(cfg)
     run_paths.norm_stats_json.write_text(json.dumps(norm_stats.to_dict(), indent=4))
 
     cfg = with_observation_dims(cfg)

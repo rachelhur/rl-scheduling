@@ -13,7 +13,7 @@ from torch.utils.data import DataLoader, Subset, RandomSampler
 
 from skyway.configs.enums import RewardTerm
 from skyway.experiment.schema import ExperimentConfig, RLAlgConfig, SeeingConfig
-from skyway.data.feature_cache import BinFeatureCache, FieldFeatureCache
+from skyway.data.feature_cache import BinFeatureCache, FieldFeatureCache, _get_state_indices
 from skyway.data.lookup_tables import LookupTables
 from skyway.data.norm_stats import NormStats
 from skyway.data.rewards import combine_rewards, normalize_rewards, reward_norm_stats
@@ -120,6 +120,104 @@ def _collapse_cyclical_expansions(feature_names: list | np.ndarray, cyclical_nam
             result.append(base)
             seen.add(base)
     return result
+
+
+def global_feature_names(cfg: ExperimentConfig, survey: SurveyProfile = DES) -> list[str]:
+    """
+    Expanded global feature names of a config's state, in order.
+
+    Parameters
+    ----------
+    cfg : ExperimentConfig
+        Experiment config; its global features may already be expanded (from resolved_config.yaml).
+    survey : SurveyProfile
+        Survey whose filters expand the filter-dependent features.
+
+    Returns
+    -------
+    list[str]
+        Global feature names with filter and cyclical expansions.
+    """
+    norm_kwargs = build_normalizer_kwargs(cfg.data.norm, survey=survey)
+    base = _collapse_cyclical_expansions(list(cfg.data.global_features), _CYCLICAL_FEATURE_NAMES)
+    names, _ = setup_feature_names(base, [], norm_kwargs['cyclical_feature_names'], norm_kwargs['do_cyclical_norm'],
+                                   do_filt=has_filter(cfg.data.action_space), survey=survey)
+    return names
+
+
+def global_frame(
+    global_df: pd.DataFrame,
+    feature_names: list[str],
+    seeing_cfg: SeeingConfig,
+    field_tiling: dict | None = None,
+    survey: SurveyProfile = DES,
+) -> pd.DataFrame:
+    """
+    Global DataFrame with the causal fwhm and, for field-level runs, the field tiling columns.
+
+    Parameters
+    ----------
+    global_df : pd.DataFrame
+        Feature cache's global DataFrame.
+    feature_names : list[str]
+        Expanded global feature names; fwhm is overwritten only when listed.
+    seeing_cfg : SeeingConfig
+        Seeing config of the causal fwhm.
+    field_tiling : dict or None
+        {column: values per row} replacing existing columns; None leaves them.
+    survey : SurveyProfile
+        Survey of the cache.
+
+    Returns
+    -------
+    pd.DataFrame
+        The DataFrame, a copy when any column changed.
+    """
+    df = global_df
+    if 'fwhm' in feature_names:
+        df = _overwrite_fwhm_with_causal(df, seeing_cfg, survey)
+    if field_tiling is not None:
+        df = df.copy()
+        for name, values in field_tiling.items():
+            if name in df.columns:
+                df[name] = values
+    return df
+
+
+def kept_transitions(
+    df: pd.DataFrame,
+    next_state_idxs: np.ndarray,
+    min_teff: float | None = None,
+    interruptions: pd.DataFrame | None = None,
+) -> np.ndarray:
+    """
+    Transitions kept by the min_teff and interrupted-exposure drops.
+
+    A transition is dropped when its exposure has teff <= min_teff, or when its exposure followed another archived
+    exposure since the previous survey exposure (listed in interruptions).
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Global DataFrame with teff and expnum.
+    next_state_idxs : np.ndarray
+        Row index of each transition's exposure.
+    min_teff : float or None
+        Minimum teff; None keeps every teff.
+    interruptions : pd.DataFrame or None
+        Interrupted exposures by expnum; None drops none.
+
+    Returns
+    -------
+    np.ndarray
+        Boolean mask over transitions, shape (n_transitions,).
+    """
+    keep = np.ones(len(next_state_idxs), dtype=bool)
+    if min_teff is not None:
+        keep &= df['teff'].to_numpy()[next_state_idxs] > min_teff
+    if interruptions is not None:
+        keep &= ~np.isin(df['expnum'].to_numpy()[next_state_idxs], interruptions['expnum'].to_numpy())
+    return keep
 
 
 # ---------------------------------------------------------------------------
@@ -440,8 +538,7 @@ class TransitionDataset(torch.utils.data.Dataset):
 
         self._load_from_cache(cache)
         self._build_transitions(cfg.data.action_space)
-        self._apply_min_teff()
-        self._drop_interrupted()
+        self._drop_transitions()
         self._split_data(cfg)
         self._normalize_rewards()
         self._normalize_states(norm_kwargs)
@@ -480,8 +577,9 @@ class TransitionDataset(torch.utils.data.Dataset):
         )
         self.base_global_feature_names = base_global
         self.base_bin_feature_names = base_bin
-        self.global_feature_names, self.candidate_feature_names = setup_feature_names(
-            base_global,
+        self.global_feature_names = global_feature_names(cfg, survey=self._survey)
+        _, self.candidate_feature_names = setup_feature_names(
+            [],
             base_bin,
             norm_kwargs['cyclical_feature_names'],
             norm_kwargs['do_cyclical_norm'],
@@ -522,11 +620,9 @@ class TransitionDataset(torch.utils.data.Dataset):
                 "Re-run precompute-features."
             )
 
-        self._df = cache.global_df
+        self._df = global_frame(cache.global_df, self.global_feature_names, self._seeing_cfg,
+                                field_tiling=cache.field_tiling if self.field_level else None, survey=self._survey)
         self._interruptions = getattr(cache, 'interruptions', None)
-
-        if 'fwhm' in self.global_feature_names:
-            self._df = _overwrite_fwhm_with_causal(self._df, self._seeing_cfg, self._survey)
 
         if self.field_level:
             field_indices = [cache.field_feature_names.index(f) for f in self.candidate_feature_names]
@@ -534,10 +630,6 @@ class TransitionDataset(torch.utils.data.Dataset):
                 cache.field_features, cache.state_idxs, field_indices
             )
             self._field_cache = cache
-            self._df = self._df.copy()
-            for name, values in cache.field_tiling.items():
-                if name in self._df.columns:
-                    self._df[name] = values
             # Field candidates are indexed by field id (zenith rows keep the zenith sentinel).
             fids = self._df['field_id'].to_numpy()
             self._df['candidate_idx'] = np.where(fids == ZENITH_FIELD_ID, ZENITH_BIN_NUM, fids).astype(np.int64)
@@ -615,29 +707,18 @@ class TransitionDataset(torch.utils.data.Dataset):
         else:
             self._prenorm_candidate_states = None
 
-    def _apply_min_teff(self) -> None:
-        """Drop transitions whose exposure has teff <= min_teff; no-op when min_teff is None.
+    def _drop_transitions(self) -> None:
+        """Drop transitions whose exposure has teff <= min_teff or was interrupted; no-op when both drops are off.
 
         Runs after _build_transitions, so dones (night ends) are computed on the full sequence and a
         dropped mid-night exposure does not end an episode early.
         """
-        if self._min_teff is None:
+        interruptions = self._interruptions if self._drop_interrupted_transitions else None
+        if self._min_teff is None and interruptions is None:
             return
-        keep = self._df['teff'].to_numpy()[self.next_state_idxs] > self._min_teff
-        logger.info(f"min_teff={self._min_teff}: keeping {int(keep.sum())} of {len(keep)} transitions")
-        self._keep_transitions(keep)
-
-    def _drop_interrupted(self) -> None:
-        """Drop transitions whose exposure followed another archived exposure since the previous survey exposure.
-
-        The DES wide-field survey had program interruptions. When calculating transition quantities, need to drop these
-        observations. No-op when disabled or when the cache has no interruptions file;
-        dones are computed before dropping, as for min_teff.
-        """
-        if not self._drop_interrupted_transitions or self._interruptions is None:
-            return
-        keep = ~np.isin(self._df['expnum'].to_numpy()[self.next_state_idxs], self._interruptions['expnum'].to_numpy())
-        logger.info(f"drop_interrupted: keeping {int(keep.sum())} of {len(keep)} transitions")
+        keep = kept_transitions(self._df, self.next_state_idxs, self._min_teff, interruptions)
+        logger.info(f"min_teff={self._min_teff}, drop_interrupted={interruptions is not None}: "
+                    f"keeping {int(keep.sum())} of {len(keep)} transitions")
         self._keep_transitions(keep)
 
     def _keep_transitions(self, keep: np.ndarray) -> None:
@@ -1198,25 +1279,44 @@ class TransitionDataset(torch.utils.data.Dataset):
 def fit_training_night_norm_stats(
     cache: BinFeatureCache | FieldFeatureCache,
     cfg: ExperimentConfig,
-    lookups: LookupTables,
+    survey: SurveyProfile = DES,
 ) -> NormStats:
     """
-    NormStats fitted on the cache's training nights only.
+    Global-feature NormStats fitted on the cache's training nights only, with the states, drops, and fit of a
+    `TransitionDataset` on those nights but without its candidate features or transitions.
 
     Parameters
     ----------
     cache : BinFeatureCache or FieldFeatureCache
         Feature cache; its nights outside training_nights are dropped before the fit.
     cfg : ExperimentConfig
-        Experiment config whose features and normalization the stats are fitted for.
-    lookups : LookupTables
-        Lookup tables of the cache's survey.
+        Experiment config whose global features and normalization the stats are fitted for.
+    survey : SurveyProfile
+        Survey of the cache.
 
     Returns
     -------
     NormStats
-        Feature and reward normalization parameters of the training nights.
+        Fitted global-feature stats, constant field-feature ranges (`field_norm_stats`) for field-level configs, no
+        bin-feature or reward stats.
     """
-    nights = training_nights(cache.global_df['night'].unique())
-    train_cache = cache.filter_nights(nights, label='Training nights')
-    return TransitionDataset(cache=train_cache, cfg=cfg, lookups=lookups, split_role='train').norm_stats
+    names = global_feature_names(cfg, survey=survey)
+    field_level = is_field_level(cfg.data.action_space)
+    nights = {night_key(n) for n in training_nights(cache.global_df['night'].unique())}
+    in_train = cache.global_df['night'].map(night_key).isin(nights).to_numpy()
+    tiling = {k: v[in_train] for k, v in cache.field_tiling.items()} if field_level else None
+    df = global_frame(cache.global_df[in_train].reset_index(drop=True), names, cfg.data.seeing,
+                      field_tiling=tiling, survey=survey)
+    _, current_state_idxs, next_state_idxs, _ = _get_state_indices(df, label='Training nights')
+    interruptions = getattr(cache, 'interruptions', None) if cfg.data.drop_interrupted else None
+    keep = kept_transitions(df, next_state_idxs, cfg.data.min_teff, interruptions)
+    rows = np.unique(np.concatenate([current_state_idxs[keep], next_state_idxs[keep]]))
+    states = torch.as_tensor(df.iloc[rows][names].to_numpy(), dtype=torch.float32)  # [n_train_states, n_global]
+    normalizer = StateNormalizer(state_feature_names=names, survey=survey,
+                                 **build_normalizer_kwargs(cfg.data.norm, survey=survey))
+    _, glob_z, glob_rel, _ = normalizer.fit_transform(state=states, train_state_idxs=np.arange(len(rows)))
+    z_score = {'global_features': glob_z, 'bin_features': None}
+    if field_level:
+        z_score['field_features'] = field_norm_stats(expand_field_feature_names(list(cfg.data.field_features),
+                                                                                survey=survey))
+    return NormStats(z_score=z_score, rel_norm={'global_features': glob_rel, 'bin_features': None})
