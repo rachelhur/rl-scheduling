@@ -122,8 +122,6 @@ class DDQN(AlgorithmBase):
         next_state            = batch_dict["next_state"]
         next_candidate_states = batch_dict["next_candidate_states"]
         actions               = batch_dict["actions"]
-        rewards               = batch_dict["rewards"]
-        dones                 = batch_dict["dones"]
         next_masks            = batch_dict["next_action_masks"]
 
         q_vals_all = self.policy.get_q_values(state, candidate_states)
