@@ -53,10 +53,12 @@ model:
   hidden_dim: 128
   nlayers: 3
   activation: leaky_relu
+  discount_timescale_min: 2000.0    # target discount exp(-dt / tau), tau in window-clock minutes
 
 train:
   device: cuda
   seed: 42
+  lr_scheduler: null                # constant learning rate
 
 online:
   k_nights: 5
@@ -66,13 +68,8 @@ online:
     sky_source: nominal
     cloud_source: nominal
   reward:
-    terms:                          # weights from the calibration replay (calibrate-online-reward)
-      capped_depth: 1.0
-      running_uniformity: 4.0347    # w_U
-      slew: 7.9095e-06              # w_slew
+    terms:
+      uniformity: 1.0               # change in visit-count uniformity per exposure
     norm: null
-    params:
-      slew:
-        decay_time: 30.0
 
 device: cuda

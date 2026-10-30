@@ -14,6 +14,11 @@ class DDQN(AlgorithmBase):
 
     Set `use_double=False` to fall back to vanilla DQN. The CQL subclass
     extends this by adding a conservative penalty in `_compute_loss`.
+
+    The target is y = r + d * Q_target(s', a*) * (1 - terminated). A batch that
+    carries a trailing `dt` (seconds) uses d = exp(-dt / discount_timescale_s)
+    and needs `discount_timescale_s` set; a batch without it uses d = gamma.
+    A truncated transition is stored with terminated false, so it bootstraps.
     """
     name = Algorithm.DDQN
 
@@ -26,6 +31,7 @@ class DDQN(AlgorithmBase):
         gamma: float = 0.99,
         tau: float = 0.005,
         use_double: bool = True,
+        discount_timescale_s: float | None = None,
         lr_scheduler=None,
         lr_scheduler_kwargs=None,
         lr_scheduler_epoch_start: int = 1,
@@ -48,6 +54,7 @@ class DDQN(AlgorithmBase):
         self.gamma = gamma
         self.tau = tau
         self.use_double = use_double
+        self.discount_timescale_s = discount_timescale_s
 
         self.target_net = target.to(device)
         self.target_net.eval()
@@ -61,9 +68,9 @@ class DDQN(AlgorithmBase):
     def _unpack_batch(self, batch) -> dict:
         
         (state, actions_flat, rewards, next_state, 
-         dones, action_masks, next_action_masks, candidate_states, next_candidate_states, slew_dists) = batch
+         dones, action_masks, next_action_masks, candidate_states, next_candidate_states, slew_dists, *dt) = batch
 
-        return {
+        batch_dict = {
             "state":                 self._to_dev(state, torch.float32),
             "next_state":            self._to_dev(next_state, torch.float32),
             "candidate_states":      self._to_dev(candidate_states, torch.float32),
@@ -74,6 +81,9 @@ class DDQN(AlgorithmBase):
             "action_masks":          self._to_dev(action_masks, torch.bool),
             "next_action_masks":     self._to_dev(next_action_masks, torch.bool),
         }
+        if dt:
+            batch_dict["dt"] = self._to_dev(dt[0], torch.float32)
+        return batch_dict
 
     def _compute_loss(self, batch_dict, candidate_grid=None, compute_metrics=False):
         q_vals_all, q_val, q_expected = self._forward_q(batch_dict)
@@ -120,7 +130,8 @@ class DDQN(AlgorithmBase):
                 next_q = next_q.masked_fill(~next_masks, mask_val)
                 target_q_state = next_q.max(dim=1)[0]
 
-            q_expected = rewards + self.gamma * target_q_state * (1 - dones)
+            discount = torch.exp(-batch_dict["dt"] / self.discount_timescale_s) if "dt" in batch_dict else self.gamma
+            q_expected = rewards + discount * target_q_state * (1 - dones)
 
         return q_vals_all, q_val, q_expected
 

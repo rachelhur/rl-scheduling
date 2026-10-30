@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from skyway.configs.enums import RewardTerm
-from skyway.configs.paths import RunPaths, config_template, field_feature_cache_dir, lookups_dir, workspace
+from skyway.configs.paths import RunPaths, field_feature_cache_dir, lookups_dir, workspace
 from skyway.data.feature_cache import FieldFeatureCache
 from skyway.data.lookup_tables import TrainLookupTables
 from skyway.data.rewards import slew_reward
@@ -53,7 +53,7 @@ def get_args() -> argparse.Namespace:
     """Command-line arguments."""
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter,
                                      description="Calibrate w_U and w_slew on DES's schedule and plot the reward terms.")
-    parser.add_argument("--config", type=str, default=str(config_template("online_s1")),
+    parser.add_argument("--config", type=str, required=True,
                         help="Experiment config with an online program section whose reward has capped_depth, "
                              "running_uniformity, and slew.")
     parser.add_argument("--model", type=str, default="cql_field",

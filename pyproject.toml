@@ -44,6 +44,7 @@ run-model-compare = "skyway.scripts.compare_models:main"
 run-offline-scheduler = "skyway.scripts.run_offline_scheduler:main"
 run-live-scheduler = "skyway.scripts.run_live_scheduler:main"
 run-explain = "skyway.scripts.run_explain:main"
+calibrate-online-reward = "skyway.scripts.calibrate_online_reward:main"
 precompute-train-features = "skyway.scripts.precompute_features:main"
 
 [tool.setuptools.package-data]

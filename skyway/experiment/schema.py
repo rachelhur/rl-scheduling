@@ -389,6 +389,14 @@ class RLAlgConfig(BaseAlgConfig):
 
 class DDQNAlgConfig(RLAlgConfig):
     algorithm: Literal[Algorithm.DDQN]
+    discount_timescale_min: Optional[float] = None
+
+    @field_validator('discount_timescale_min')
+    @classmethod
+    def validate_discount_timescale_min(cls, v: Optional[float]) -> Optional[float]:
+        if v is not None and v <= 0:
+            raise ValueError('discount_timescale_min must be positive or None')
+        return v
 
 
 class CQLAlgConfig(DDQNAlgConfig):
@@ -443,7 +451,7 @@ class TrainConfig(BaseModel):
     checkpoint_metric: CheckpointMetric = CheckpointMetric.ANGULAR_SEPARATION
     max_epochs: int = 50
     batch_size: int   = 1024
-    lr_scheduler: str = "cosine_annealing"
+    lr_scheduler: Optional[str] = "cosine_annealing"
     num_workers: int = 0
     lr_init: float = .001
     lr_final: float = 1e-5

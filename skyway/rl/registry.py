@@ -269,6 +269,8 @@ def build_algorithm(cfg: ExperimentConfig, device: torch.device):
                 tau=cfg.model.tau,
                 loss_function=loss_function,
                 use_double=use_double,
+                discount_timescale_s=(None if cfg.model.discount_timescale_min is None
+                                      else cfg.model.discount_timescale_min * 60.0),
                 lr_scheduler=cfg.train.lr_scheduler,
                 lr_scheduler_kwargs=cfg.train.lr_scheduler_kwargs,
                 lr_scheduler_epoch_start=cfg.train.lr_sched_epoch_start,
@@ -295,6 +297,8 @@ def build_algorithm(cfg: ExperimentConfig, device: torch.device):
                 tau=cfg.model.tau,
                 loss_function=loss_function,
                 use_double=use_double,
+                discount_timescale_s=(None if cfg.model.discount_timescale_min is None
+                                      else cfg.model.discount_timescale_min * 60.0),
                 cql_alpha=cfg.model.cql_alpha,
                 cql_margin=cfg.model.cql_margin,
                 dist_matrix=dist_matrix,
