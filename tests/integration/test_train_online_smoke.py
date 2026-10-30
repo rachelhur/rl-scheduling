@@ -20,6 +20,7 @@ from skyway.environment.sim_env import SimBlancoEnv
 from skyway.experiment.held_out_blocks import HELD_OUT_BLOCKS
 from skyway.experiment.schema import ActionConstraints, load_and_validate
 from skyway.rl.agent_factory import AgentFactory
+from skyway.rl.evaluations.pass_check import METRIC_COLUMNS, SCHEDULERS
 from skyway.rl.offline_runner import OfflineRunner
 from skyway.scripts import train_online
 from skyway.scripts.calibrate_online_reward import load_expert_schedule
@@ -80,6 +81,25 @@ def test_the_run_layout_is_written(run_dir):
         metrics = pickle.load(f)
     assert metrics["env_steps"][-1] >= TOTAL_STEPS
     assert metrics["updates"][-1] > 0
+
+
+def test_every_evaluation_is_logged_and_the_report_lists_every_metric_for_policy_des_and_greedy(run_dir):
+    paths = RunPaths(run_dir)
+    validation = [b.first for b in HELD_OUT_BLOCKS if b.split == "validation"]
+    with open(paths.evaluation_metrics, "rb") as f:
+        evaluations = pickle.load(f)
+    with open(paths.train_metrics, "rb") as f:
+        checkpoints = pickle.load(f)["env_steps"]
+    assert sorted((r.env_steps, r.block) for r in evaluations) == sorted(
+        (s, b) for s in checkpoints for b in validation)
+
+    report = paths.pass_check_report.read_text()
+    header = next(line for line in report.splitlines() if line.startswith("| seed | block | scheduler"))
+    for column in (*METRIC_COLUMNS, *(f"frac RMS {b}" for b in DES.filters)):
+        assert f"| {column} |" in header, column
+    for scheduler in SCHEDULERS:
+        rows = [line for line in report.splitlines() if f"| {scheduler} |" in line]
+        assert len(rows) == len(validation), scheduler
 
 
 class _PinnedReset(gym.Wrapper):

@@ -2,9 +2,10 @@
 
 Builds the env from the config's online program section, on DES's expert schedule (from the field feature cache)
 and the site-conditions timeline, collects epsilon-greedy policy steps from `online.train.num_workers` parallel
-envs into a replay buffer, and trains on it. Writes the standard run layout: the resolved config, the NormStats
-(fitted on the field feature cache's training nights, constant ranges for the features the cache does not hold),
-checkpoints with `model.pt`, metrics, and logs.
+envs into a replay buffer, and trains on it. At every checkpoint it evaluates the policy, DES, and the one-step
+greedy policy on the validation blocks. Writes the standard run layout: the resolved config, the NormStats (fitted on
+the field feature cache's training nights, constant ranges for the features the cache does not hold), checkpoints
+with `model.pt`, metrics with every evaluation and the pass-check report, evaluation rollouts, and logs.
 
 Usage::
 
@@ -30,6 +31,7 @@ from skyway.experiment.held_out_blocks import is_held_out, training_nights
 from skyway.experiment.schema import ActionConstraints, ExperimentConfig, load_and_validate, resolve_and_save
 from skyway.experiment.splits import NightSplit
 from skyway.io.logger_utils import configure_logger
+from skyway.rl.evaluations.online_evaluation import OnlineEvaluator
 from skyway.rl.online_trainer import OnlineTrainer
 from skyway.rl.registry import build_algorithm
 from skyway.rl.rollouts import ReplayBuffer, RolloutCollector
@@ -153,8 +155,12 @@ def main() -> None:
         algorithm.use_amp = False
         collector = RolloutCollector(env_fns=[make_env] * train_cfg.num_workers, policy=algorithm.policy,
                                      buffer=buffer, seed=cfg.train.seed, device=device)
+        evaluator = OnlineEvaluator(make_env=make_env, cfg=cfg, des_nights=sorted(schedule["night"].unique()),
+                                    run_paths=run_paths, telescope=DES.telescope,
+                                    timescale_s=algorithm.discount_timescale_s)
         trainer = OnlineTrainer(algorithm=algorithm, collector=collector, run_paths=run_paths,
-                                train_cfg=train_cfg, batch_size=cfg.train.batch_size, norm_stats=norm_stats.to_dict())
+                                train_cfg=train_cfg, batch_size=cfg.train.batch_size, norm_stats=norm_stats.to_dict(),
+                                evaluator=evaluator)
         start = time.time()
         trainer.fit()
         logger.info(f"Trained {train_cfg.total_env_steps} policy steps in {time.time() - start:.1f} s; "

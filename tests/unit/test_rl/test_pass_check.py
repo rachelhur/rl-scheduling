@@ -15,7 +15,7 @@ def _score(stage_return: float) -> SchedulerScore:
     """A scheduler score whose stage return is stage_return and other metrics are placeholders."""
     return SchedulerScore(stage_return=stage_return, j=1.0, j_depth=0.6, j_uniformity=0.4, total_depth=9000.0,
                           depth_per_exposure=90.0, depth_frac_rms={"g": 0.1, "r": 0.2}, completion=0.5,
-                          dead_time=3600.0, median_slew_time=35.0)
+                          dead_time=3600.0, median_dead_time=35.0)
 
 
 def _trace(max_q: float = 10.0, g: float = 8.0, w: float = 0.25, q_end: float = 8.0) -> QTrace:
@@ -108,7 +108,7 @@ def test_the_report_in_the_run_directory_lists_each_check_and_every_metric_per_s
     assert "| stage return vs DES |  | 2017-01-24 | 100 | > 5 | PASS |" in text
     assert "| 0 | 1.25 | 0.25 |" in text
     for header in ("stage return", "J", "J depth", "J uniformity", "total depth", "depth per exposure",
-                   "frac RMS g", "frac RMS r", "completion", "dead time", "median slew time"):
+                   "frac RMS g", "frac RMS r", "completion", "dead time", "median dead time"):
         assert f"| {header} |" in text
     for scheduler in ("policy", "des", "greedy"):
         assert f"| 0 | 2014-11-11 | {scheduler} |" in text

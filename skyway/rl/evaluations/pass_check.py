@@ -22,7 +22,7 @@ SCHEDULERS = ("policy", "des", "greedy")
 # Report column -> SchedulerScore attribute
 METRIC_COLUMNS = {"stage return": "stage_return", "J": "j", "J depth": "j_depth", "J uniformity": "j_uniformity",
                   "total depth": "total_depth", "depth per exposure": "depth_per_exposure",
-                  "completion": "completion", "dead time": "dead_time", "median slew time": "median_slew_time"}
+                  "completion": "completion", "dead time": "dead_time", "median dead time": "median_dead_time"}
 
 
 @dataclass(frozen=True)
@@ -47,8 +47,8 @@ class SchedulerScore:
         Survey depth completion at the episode's end.
     dead_time : float
         Summed time between exposures (s).
-    median_slew_time : float
-        Median slew time (s).
+    median_dead_time : float
+        Median time between exposures (s).
     """
 
     stage_return: float
@@ -60,7 +60,7 @@ class SchedulerScore:
     depth_frac_rms: dict
     completion: float
     dead_time: float
-    median_slew_time: float
+    median_dead_time: float
 
 
 @dataclass(frozen=True)

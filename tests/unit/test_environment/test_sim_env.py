@@ -495,6 +495,24 @@ def test_the_expert_replay_steps_every_des_exposure_and_pays_its_capped_depth(mo
     assert steps["capped_depth"].sum() == pytest.approx(np.minimum(depth, TARGET_DEPTH).sum() / W, rel=1e-9)
 
 
+def test_a_pinned_expert_replay_steps_only_the_episode_nights_from_des_state_at_its_start(model):
+    env = _env(model)
+    schedule = _schedule(_fields(50)).sort_values("timestamp", kind="stable").reset_index(drop=True)
+    block = schedule[schedule["night"].isin([pd.Timestamp(n) for n in HELD_OUT])]
+    steps = env.replay_expert_schedule(start_night=str(HELD_OUT[0]), n_nights=len(HELD_OUT))
+
+    np.testing.assert_array_equal(steps["timestamp"].to_numpy(), block["timestamp"].to_numpy())
+    np.testing.assert_array_equal(steps["field_id"].to_numpy(), block["field_id"].to_numpy())
+    # window clock at each step's end moves with DES's exposure ends inside a night
+    first_night = steps[steps["night"] == str(HELD_OUT[0])]
+    exposure_end = (first_night["timestamp"] + first_night["exptime"]).to_numpy()
+    np.testing.assert_allclose(np.diff(first_night["window_time"].to_numpy()), np.diff(exposure_end))
+    through_block = schedule[schedule["timestamp"] <= block["timestamp"].max()]
+    counts = np.zeros((50, len(DES.filters)), dtype=int)
+    np.add.at(counts, (through_block["field_id"], through_block["filter_idx"]), 1)
+    np.testing.assert_array_equal(env.get_info()["survey_progress_tracker"].raw_counts, counts)
+
+
 # ---------------------------------------------------------------------------
 # S1 observation
 # ---------------------------------------------------------------------------

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 # ------------------------------------------------------------------ #
@@ -345,6 +346,37 @@ class RunPaths:
     def pass_check_report(self) -> Path:
         """Online stage's pass-check report: each check's value, threshold, and verdict, and the evaluation metrics."""
         return self.metrics / "pass_check.md"
+
+    @property
+    def evaluation_metrics(self) -> Path:
+        """Online stage's evaluation results: every `BlockEvaluation` so far, as a pickled list."""
+        return self.metrics / "evaluations.pkl"
+
+    @property
+    def evaluations(self) -> Path:
+        """Online stage's evaluation rollouts."""
+        return self.root / "evaluations"
+
+    def evaluation_rollout(self, scheduler: str, block: date, env_steps: int | None = None) -> Path:
+        """
+        Offline-runner output of one scheduler's evaluation episode on a validation block.
+
+        Parameters
+        ----------
+        scheduler : str
+            'policy' or 'greedy'.
+        block : date
+            First night of the validation block.
+        env_steps : int, optional
+            Policy steps collected at the evaluation; None for a scheduler that does not change with training.
+
+        Returns
+        -------
+        Path
+            evaluations/<scheduler>[/step_<env_steps>]/<block>
+        """
+        root = self.evaluations / scheduler
+        return (root if env_steps is None else root / f"step_{env_steps:09d}") / block.isoformat()
 
     def dataset_cache(self, split: str = "val") -> Path:
         """Cached normalized dataset for one split: checkpoints/<split>_dataset_cache.pt."""

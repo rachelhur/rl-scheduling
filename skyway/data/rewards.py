@@ -157,6 +157,35 @@ def uniformity_inputs(counts: np.ndarray, targets: np.ndarray, field_id: int, fi
     )
 
 
+def uniformity_inputs_per_action(counts: np.ndarray, targets: np.ndarray) -> dict:
+    """Inputs of uniformity_reward for one exposure of every field-filter, from survey counts before it.
+
+    Parameters
+    ----------
+    counts : np.ndarray
+        Visit counts per field-filter, shape (n_fields, n_filters).
+    targets : np.ndarray
+        Target counts per field-filter, shape (n_fields, n_filters); in-plan where > 0.
+
+    Returns
+    -------
+    dict
+        completion, filter_mean, total_target, pass_size, each of shape (n_fields * n_filters,) in flat action
+        order (field_id * n_filters + filter_idx); pass_size = 0 (reward 0) for an out-of-plan field-filter.
+    """
+    counts, targets = np.asarray(counts, dtype=float), np.asarray(targets, dtype=float)   # [n_fields, n_filters]
+    in_plan = targets > 0
+    total_target = targets.sum(axis=0)                                                   # [n_filters] W_b
+    safe_total = np.where(total_target > 0, total_target, 1.0)
+    safe_target = np.where(in_plan, targets, 1.0)
+    filter_mean = np.where(in_plan, counts, 0.0).sum(axis=0) / safe_total               # [n_filters] m_b
+    shape = counts.shape
+    return dict(completion=np.where(in_plan, counts / safe_target, 0.0).ravel(),
+                filter_mean=np.broadcast_to(filter_mean, shape).ravel(),
+                total_target=np.broadcast_to(safe_total, shape).ravel(),
+                pass_size=np.where(in_plan, 1.0 / safe_target, 0.0).ravel())
+
+
 def capped_depth_reward(depth_before: np.ndarray, depth_after: np.ndarray, target_depth: np.ndarray,
                         total_target_depth: float) -> np.ndarray:
     """Capped depth gained by an exposure, per unit total target depth: R = delta(min(D, t)) / W.

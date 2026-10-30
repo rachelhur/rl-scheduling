@@ -12,6 +12,8 @@ from skyway.configs.paths import RunPaths
 from skyway.experiment.schema import OnlineTrainConfig
 from skyway.rl.algorithms.base import AlgorithmBase
 from skyway.rl.checkpointer import Checkpointer
+from skyway.rl.evaluations.online_evaluation import OnlineEvaluator
+from skyway.rl.evaluations.pass_check import write_pass_check_report
 from skyway.rl.rollouts import RolloutCollector
 
 logger = logging.getLogger(__name__)
@@ -105,6 +107,8 @@ class OnlineTrainer:
     `learning_starts` transitions, takes one gradient update per `steps_per_update` steps collected. At every
     `eval_interval` policy steps, and at the end of the budget, it saves the weights with the NormStats to
     `RunPaths.step_checkpoint`, exports `model.pt`, and appends the training metrics to `RunPaths.train_metrics`.
+    With an evaluator it then evaluates the policy, appends the results to `RunPaths.evaluation_metrics`, and at
+    the end of training writes the pass-check report to `RunPaths.pass_check_report`.
 
     Parameters
     ----------
@@ -120,10 +124,13 @@ class OnlineTrainer:
         Transitions per gradient update.
     norm_stats : dict
         NormStats of the observation, as `NormStats.to_dict()`, embedded in every checkpoint.
+    evaluator : OnlineEvaluator, optional
+        Evaluator run at every checkpoint; None skips evaluation and the report.
     """
 
     def __init__(self, algorithm: AlgorithmBase, collector: RolloutCollector, run_paths: RunPaths,
-                 train_cfg: OnlineTrainConfig, batch_size: int, norm_stats: dict):
+                 train_cfg: OnlineTrainConfig, batch_size: int, norm_stats: dict,
+                 evaluator: OnlineEvaluator | None = None):
         self.algorithm = algorithm
         self.collector = collector
         self.buffer = collector.buffer
@@ -133,6 +140,8 @@ class OnlineTrainer:
         self.norm_stats = norm_stats
         self.checkpointer = Checkpointer(run_paths.checkpoints)
         self.metrics: dict[str, list] = defaultdict(list)
+        self.evaluator = evaluator
+        self.evaluations: list = []
 
     def fit(self) -> dict[str, list]:
         """
@@ -175,8 +184,25 @@ class OnlineTrainer:
                 self.metrics[k].append(v)
             self._save(env_steps)
             logger.info(" | ".join(f"{k} = {v:.4g}" if isinstance(v, float) else f"{k} = {v}" for k, v in row.items()))
+            if self.evaluator is not None:
+                self._evaluate(env_steps)
             next_eval += cfg.eval_interval
+        if self.evaluations:
+            pass_check = write_pass_check_report(self.evaluations, self.run_paths.pass_check_report)
+            logger.info(f"Pass check: {'PASS' if pass_check.passed else 'FAIL'}; "
+                        f"report in {self.run_paths.pass_check_report}")
         return dict(self.metrics)
+
+    def _evaluate(self, env_steps: int) -> None:
+        """Evaluate the policy, and save and log every evaluation so far."""
+        results = self.evaluator.evaluate(self.algorithm.policy, env_steps)
+        self.evaluations.extend(results)
+        self.run_paths.evaluation_metrics.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.run_paths.evaluation_metrics, "wb") as f:
+            pickle.dump(self.evaluations, f)
+        for r in results:
+            logger.info(f"Evaluation at {env_steps} steps, block {r.block}: stage return "
+                        + ", ".join(f"{s} = {score.stage_return:.4g}" for s, score in r.scores.items()))
 
     def _save(self, env_steps: int) -> None:
         """Weights at env_steps, the deployment model, and the metrics so far."""

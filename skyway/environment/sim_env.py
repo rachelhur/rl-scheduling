@@ -447,10 +447,12 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         info["reward_terms"] = dict(self._step_reward_terms)
         return obs, reward, terminated, truncated, info
 
-    def replay_expert_schedule(self) -> pd.DataFrame:
-        """Step DES's whole expert schedule in calendar order, each exposure starting at its archived time.
+    def replay_expert_schedule(self, start_night: Optional[str] = None, n_nights: Optional[int] = None) -> pd.DataFrame:
+        """Step DES's expert schedule in calendar order, each exposure starting at its archived time.
 
-        Runs one pinned episode over every DES night, with the action mask, idling, and gap jumps off. Nights roll
+        Runs one pinned episode, from the start of `start_night`'s window (default the first DES night) over
+        `n_nights` DES nights (default every DES night from it), from DES's survey state at its start, with the action
+        mask, idling, and gap jumps off. Nights roll
         forward only: an exposure of a night the env has already left (one that ends after the env's sunrise rolls
         it) is stepped on the env's night, and their number is logged. Window time between one exposure's end and
         the next aligned step's start (DES's idle time; negative where DES started sooner than the modelled dead
@@ -461,12 +463,14 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         -------
         pd.DataFrame
             One row per expert exposure: `night`, `timestamp` (exposure start, Unix s), `field_id`, `filter_idx`,
-            `exptime` (DES's, s), `dead_time` (modelled, s), each configured term's unweighted value, and
-            `uniformity_<band>` (U's per-band terms after the exposure).
+            `exptime` (DES's, s), `dead_time` (modelled, s), `window_time` (window clock at the step's end, s), each
+            configured term's unweighted value, and `uniformity_<band>` (U's per-band terms after the exposure).
         """
-        first = self._nights[self._des_nights[0]]
-        self.reset(options=dict(start_night=self._des_nights[0], n_nights=len(self._des_nights),
-                                switch_ts=first.window_start))
+        start = self._des_nights[0] if start_night is None else night_key(start_night)
+        i0 = self._des_nights.index(start)
+        nights = self._des_nights[i0:] if n_nights is None else self._des_nights[i0:i0 + n_nights]
+        self.reset(options=dict(start_night=start, n_nights=len(nights), switch_ts=self._nights[start].window_start))
+        in_episode = np.isin(self._x_night, nights)
         tracker = self._survey_progress_tracker
         fold = RewardTerm.RUNNING_UNIFORMITY.value if self._uses_reward_term(RewardTerm.RUNNING_UNIFORMITY) else None
         planned_time = self._definition.planned_observing_time
@@ -474,8 +478,9 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         n_off_night = 0
         self._replay_mode = True
         try:
-            for night, t, field_id, filter_idx, exptime in zip(self._x_night, self._x_t, self._x_field,
-                                                                self._x_filter, self._x_exptime):
+            for night, t, field_id, filter_idx, exptime in zip(
+                    self._x_night[in_episode], self._x_t[in_episode], self._x_field[in_episode],
+                    self._x_filter[in_episode], self._x_exptime[in_episode]):
                 window_time_end, uniformity_end = self._window_time(self._ts), tracker.depth_uniformity()
                 while self._episode_nights[self._night_idx] < night:
                     self._start_new_night()
@@ -489,13 +494,15 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
                 per_band = tracker.depth_uniformity_per_filter()
                 rows.append(dict(night=str(night), timestamp=float(t), field_id=int(field_id),
                                  filter_idx=int(filter_idx), exptime=float(exptime),
-                                 dead_time=info["step_record"]["dead_time"], **info["reward_terms"],
+                                 dead_time=info["step_record"]["dead_time"], window_time=self._window_time(self._ts),
+                                 **info["reward_terms"],
                                  **{f"uniformity_{self.idx2filter[k]}": float(u) for k, u in enumerate(per_band)}))
         finally:
             self._replay_mode = False
         if n_off_night:
             logger.warning(f"{n_off_night} expert exposures were stepped after the env rolled past their night.")
+        last = self._nights[nights[-1]]
         if rows and fold:
             rows[-1][fold] += tracker.depth_uniformity() * (
-                self._window_time_total - self._window_time(self._ts)) / planned_time
+                last.window_time_before + last.window_end - last.window_start - self._window_time(self._ts)) / planned_time
         return pd.DataFrame(rows)
