@@ -9,9 +9,11 @@ import numpy as np
 import pandas as pd
 
 from skyway.configs.constants import ZENITH_EL, ZENITH_FIELD_ID, ZENITH_FILTER_IDX
+from skyway.configs.enums import RewardTerm
 from skyway.data.features.glob_features import get_night_boundaries
 from skyway.data.lookup_tables import LookupTables
 from skyway.data.norm_stats import NormStats
+from skyway.data.rewards import reward_term_values
 from skyway.data.site_conditions import NightConditions, SiteConditionsTimeline
 from skyway.data_quality.seeing import convert_seeing
 from skyway.environment.base import StateSnapshot
@@ -31,12 +33,14 @@ IDLE_STEP = 300.0
 
 
 class _Night(NamedTuple):
-    """One DES night: observing window, sun limits, and observing-time (OT) clock at sunset (Unix s / s)."""
+    """One DES night: observing window, sun limits, observing-time (OT) clock at sunset, and window time of every
+    earlier DES night (Unix s / s)."""
     window_start: float
     window_end: float
     sunset_ts: float
     sunrise_ts: float
     ot_at_sunset: float
+    window_time_before: float
 
 
 class SimBlancoEnv(BaseBlancoOfflineEnv):
@@ -56,9 +60,13 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
     Each night's observing window runs from DES's first exposure start to its last exposure end. `terminated` is
     true when every in-plan field-filter reaches its target depth; `truncated` is true on entering the night after
     the episode's last night (s' is that night's start state), or at the end of the schedule's last DES night.
-    `info['dt']` is the step's duration on the observing-time clock (sunset to sunrise of each night), skipped
-    gaps included. The action mask is on depth, and the action set has no wait: while no action is valid, the clock
-    moves forward by IDLE_STEP, inside the step (or the reset) that left the mask empty.
+    `info['dt']` is the step's duration on the window clock, which runs only inside DES's observing windows (skipped
+    gaps included), so a step past a half night's window end counts nothing until the next window opens. The reward
+    is unnormalized, `sum_k w_k * R_k` over `cfg.online.reward`'s terms, with each unweighted R_k in
+    `info['reward_terms']`; running uniformity is integrated on the window clock over the survey definition's planned
+    observing time, the summed window length of every DES night. The action mask is on depth, and the action set has
+    no wait: while no action is valid, the clock moves forward by IDLE_STEP, inside the step (or the reset) that left
+    the mask empty.
 
     Parameters
     ----------
@@ -92,7 +100,9 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
             raise ValueError("The timeline was loaded with a site-conditions configuration other than cfg.online's.")
         self._timeline = timeline
         self._night_conditions: dict[str, NightConditions] = {}
-        self._survey_source = SURVEY_DEFINITION_SOURCES[self._program.survey_definition](fields)
+        self._set_expert_schedule(expert_schedule, constraints_cfg.sun_el_limit)
+        self._survey_source = SURVEY_DEFINITION_SOURCES[self._program.survey_definition](fields,
+                                                                                          self._window_time_total)
         self._definition: SurveyDefinition = self._survey_source(self.np_random, None)
         self._survey_profile = survey
         lookups = self._lookups_for(self._definition)
@@ -103,13 +113,13 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         self._reward_cfg = self._program.reward
         self.action_space = gym.spaces.Dict({**self.action_space.spaces, "wait": gym.spaces.Discrete(1)})
 
-        self._set_expert_schedule(expert_schedule)
         self._training_nights = training_nights(self._des_nights, self._program.held_out_blocks)
         self._replay = self._replay_arrays()
         self._reset_options: dict | None = None
         self._episode_nights: list[str] = []
         self._n_episode_nights = 0
         self._idled = False
+        self._step_reward_terms: dict[str, float] = {}
 
         if "fwhm" in self.global_feature_names:
             self._seeing_model = self._nominal_seeing_model()
@@ -123,8 +133,9 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         """Lookup tables of a survey definition, in radians."""
         return LookupTables.from_fields_table(definition.fields_table, survey=self._survey_profile)
 
-    def _set_expert_schedule(self, expert_schedule: pd.DataFrame) -> None:
-        """Expert schedule arrays in time order, and every DES night's window, sun limits, and OT clock."""
+    def _set_expert_schedule(self, expert_schedule: pd.DataFrame, sun_el_limit: float) -> None:
+        """Expert schedule arrays in time order, and every DES night's window, sun limits, OT clock, and window
+        clock."""
         df = expert_schedule.sort_values("timestamp", kind="stable")
         self._x_night = np.array([night_key(n) for n in df["night"]])
         self._x_t = df["timestamp"].to_numpy(dtype=float)
@@ -134,13 +145,15 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         self._des_nights = sorted({str(n) for n in self._x_night})
         end = self._x_t + self._x_exptime
         self._nights: dict[str, _Night] = {}
-        ot = 0.0
+        ot = window_time = 0.0
         for night in self._des_nights:
             is_night = self._x_night == night
-            sunset_ts, sunrise_ts = get_night_boundaries(date.fromisoformat(night), self.sun_el_limit)
-            self._nights[night] = _Night(float(self._x_t[is_night].min()), float(end[is_night].max()),
-                                         sunset_ts, sunrise_ts, ot)
+            sunset_ts, sunrise_ts = get_night_boundaries(date.fromisoformat(night), sun_el_limit)
+            window_start, window_end = float(self._x_t[is_night].min()), float(end[is_night].max())
+            self._nights[night] = _Night(window_start, window_end, sunset_ts, sunrise_ts, ot, window_time)
             ot += sunrise_ts - sunset_ts
+            window_time += window_end - window_start
+        self._window_time_total = window_time
 
     def _replay_arrays(self) -> dict:
         """Per expert exposure: field-filter index, depth under the stage's truth, and visit time on the OT clock."""
@@ -315,6 +328,59 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         self._survey_progress_tracker.accrue_depth(field_id, filter_idx, self._teff_pred(self._step_record),
                                                    self._get_exposure_time(field_id, filter_idx))
 
+    def _cache_step_reward_inputs(self, s: dict) -> None:
+        """Also store, for the configured terms, the exposed field-filter's depth, U, and the window clock at the
+        step's start and the exposure's end, all before the exposure.
+
+        Parameters
+        ----------
+        s : dict
+            Step record with field_id, filter_idx, and t_start; gains depth_before, uniformity_before,
+            window_time_start, and window_time_exposure_end.
+        """
+        super()._cache_step_reward_inputs(s)
+        tracker = self._survey_progress_tracker
+        if self._uses_reward_term(RewardTerm.CAPPED_DEPTH):
+            s['depth_before'] = float(tracker.depth[s['field_id'], s['filter_idx']])
+        if self._uses_reward_term(RewardTerm.RUNNING_UNIFORMITY):
+            exposure_end = s['t_start'] + self._get_exposure_time(s['field_id'], s['filter_idx'])
+            s['uniformity_before'] = tracker.depth_uniformity()
+            s['window_time_start'] = self._window_time(self._ts)
+            s['window_time_exposure_end'] = self._window_time(exposure_end)
+
+    def _reward_term_inputs(self) -> dict:
+        """The base env's term inputs plus capped depth and running uniformity, on the window clock."""
+        s = self._step_record
+        tracker = self._survey_progress_tracker
+        ff = s['field_id'], s['filter_idx']
+        return {
+            **super()._reward_term_inputs(),
+            RewardTerm.CAPPED_DEPTH: lambda: dict(
+                depth_before=np.array([s['depth_before']]), depth_after=np.array([tracker.depth[ff]]),
+                target_depth=np.array([tracker.target_depth[ff]]), total_target_depth=float(tracker.target_depth.sum())),
+            RewardTerm.RUNNING_UNIFORMITY: lambda: dict(
+                uniformity_before=np.array([s['uniformity_before']]),
+                uniformity_after=np.array([tracker.depth_uniformity()]),
+                time_before=np.array([s['window_time_exposure_end'] - s['window_time_start']]),
+                time_after=np.array([self._window_time(self._ts) - s['window_time_exposure_end']]),
+                planned_time=self._definition.planned_observing_time),
+        }
+
+    def _get_rewards(self) -> float:
+        """Unnormalized reward of the last step, sum_k w_k * R_k, keeping each term's unweighted R_k.
+
+        Returns
+        -------
+        float
+            Reward; 0.0 when the step took no exposure.
+        """
+        self._step_reward_terms = {}
+        if self._step_record is None:
+            return 0.0
+        values = reward_term_values(self._reward_cfg, self._reward_term_inputs())
+        self._step_reward_terms = {term.value: float(v[0]) for term, v in values.items()}
+        return float(sum(w * self._step_reward_terms[term.value] for term, w in self._reward_cfg.terms.items()))
+
     def _predict_teff(self, s: dict) -> float:
         """Truth teff of a step's exposure at its midpoint, `t_start + exptime / 2`, from the site-conditions timeline.
 
@@ -348,9 +414,16 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         no_next = len(self._episode_nights) == self._n_episode_nights
         return no_next and self._night_idx == self._n_episode_nights - 1 and self._ts >= self._night_end_ts
 
+    def _window_time(self, ts: float) -> float:
+        """Window clock: DES window time from the first DES night's window start to ts on the current night (s)."""
+        w = self._nights[self._episode_nights[self._night_idx]]
+        return w.window_time_before + min(max(ts - w.window_start, 0.0), w.window_end - w.window_start)
+
     def step(self, action: dict) -> tuple[dict, float, bool, bool, dict]:
-        """Gymnasium step; `info['dt']` is the step's duration on the observing-time clock."""
-        ot_before = self._ot_now(self._ts)
+        """Gymnasium step; `info['dt']` is the step's duration on the window clock, and `info['reward_terms']` each
+        configured term's unweighted value."""
+        window_time_before = self._window_time(self._ts)
         obs, reward, terminated, truncated, info = super().step(action)
-        info["dt"] = self._ot_now(self._ts) - ot_before
+        info["dt"] = self._window_time(self._ts) - window_time_before
+        info["reward_terms"] = dict(self._step_reward_terms)
         return obs, reward, terminated, truncated, info

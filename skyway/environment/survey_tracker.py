@@ -45,7 +45,8 @@ class SurveyProgressTracker:
       * `raw_counts` -- read-only view of the raw counts
       * `target_counts` -- read-only view of the target counts
       * `depth` -- read-only view of the depth per field-filter
-      * `get_depth_incomplete_mask()` / `check_depth_completion()` -- depth against target depth"""
+      * `get_depth_incomplete_mask()` / `check_depth_completion()` -- depth against target depth
+      * `depth_uniformity()` -- U, minus the target-weighted variance of completion per filter, O(1)"""
  
     def __init__(
         self,
@@ -96,6 +97,9 @@ class SurveyProgressTracker:
         self._depth = (np.zeros(depth_shape) if initial_depth is None
                        else np.array(initial_depth, dtype=np.float64))   # [n_fields, n_filters]
         self._target_depth = None if target_depth is None else np.asarray(target_depth, dtype=np.float64)
+        if self._target_depth is not None:
+            self._filter_target_depth = self._target_depth.sum(axis=0)   # [n_filters] W_b
+            self._reset_uniformity_sums()
     
     # properties ------------------------------------------------
 
@@ -121,6 +125,8 @@ class SurveyProgressTracker:
         """Reset all counts and depth to zero (targets preserved)"""
         self._counts.fill(0)
         self._depth.fill(0.0)
+        if self._target_depth is not None:
+            self._reset_uniformity_sums()
         
     def set_counts(self, counts: np.ndarray) -> None:
         """Overwrite running counts (per-night reload, telemetry sync)."""
@@ -163,7 +169,15 @@ class SurveyProgressTracker:
             Exposure time in seconds.
         """
         if teff > self._min_teff[filter_idx]:
+            if self._target_depth is None:
+                self._depth[field_id, filter_idx] += teff * exptime
+                return
+            x_old = self._completion(field_id, filter_idx)
             self._depth[field_id, filter_idx] += teff * exptime
+            x_new = self._completion(field_id, filter_idx)
+            t = self._target_depth[field_id, filter_idx]
+            self._sum_tx[filter_idx] += t * (x_new - x_old)
+            self._sum_txx[filter_idx] += t * (x_new ** 2 - x_old ** 2)
 
     def set_depth(self, depth: np.ndarray) -> None:
         """Overwrite depth in seconds, shape (n_fields, n_filters).
@@ -177,6 +191,20 @@ class SurveyProgressTracker:
         if depth.shape != self._depth.shape:
             raise ValueError(f"depth shape {depth.shape} does not match tracker depth shape {self._depth.shape}")
         self._depth[:] = depth
+        if self._target_depth is not None:
+            self._reset_uniformity_sums()
+
+    def _completion(self, field_id: int, filter_idx: int) -> float:
+        """Completion x = min(depth, target depth) / target depth of one field-filter; 0 when out of plan."""
+        t = self._target_depth[field_id, filter_idx]
+        return min(self._depth[field_id, filter_idx], t) / t if t > 0 else 0.0
+
+    def _reset_uniformity_sums(self) -> None:
+        """Per-filter running sums sum_f T_fb * x_fb and sum_f T_fb * x_fb^2, from the depth array."""
+        t = self._target_depth
+        x = np.divide(np.minimum(self._depth, t), t, out=np.zeros_like(t), where=t > 0)   # [n_fields, n_filters]
+        self._sum_tx = (t * x).sum(axis=0)        # [n_filters]
+        self._sum_txx = (t * x ** 2).sum(axis=0)  # [n_filters]
 
     def copy(self) -> 'SurveyProgressTracker':
         """Return an independent copy (safe to pass to callers that must not mutate live state)."""
@@ -219,6 +247,13 @@ class SurveyProgressTracker:
         view.flags.writeable = False
         return view
  
+    @property
+    def target_depth(self) -> np.ndarray:
+        """Read-only view of target depth in seconds, shape (n_fields, n_filters)."""
+        view = self._target_depth.view()
+        view.flags.writeable = False
+        return view
+
     @property
     def target_field_counts(self) -> np.ndarray:
         """Per-field target counts (summed over filters in 2D mode)."""
@@ -345,6 +380,23 @@ class SurveyProgressTracker:
             Whether the survey is complete on depth.
         """
         return bool(np.all(self._depth >= self._target_depth))
+
+    def depth_uniformity(self) -> float:
+        """Uniformity of depth completion, U = -sum_b sum_f T_fb * (x_fb - m_b)^2 / W_b, from running sums.
+
+        x_fb is capped depth completion, T_fb the target depth, W_b = sum_f T_fb, and m_b = sum_f T_fb * x_fb / W_b;
+        out-of-plan field-filters (T_fb = 0) and filters with W_b = 0 add nothing.
+
+        Returns
+        -------
+        float
+            U, at most 0; 0 for an even survey.
+        """
+        w = self._filter_target_depth
+        in_plan = w > 0
+        safe_w = np.where(in_plan, w, 1.0)
+        var = np.maximum(self._sum_txx / safe_w - (self._sum_tx / safe_w) ** 2, 0.0)   # [n_filters], at least 0
+        return -float(np.where(in_plan, var, 0.0).sum())
 
     def dispersion_index(self) -> tuple[np.ndarray, np.ndarray]:
         """Per-filter dispersion of completion, D_b = Var_b(x) / m_b, and its random-visit baseline.

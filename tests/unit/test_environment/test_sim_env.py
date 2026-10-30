@@ -144,6 +144,12 @@ def test_unknown_source_and_interpolator_names_fail_at_validation(bad):
         OnlineProgramConfig(**bad)
 
 
+def test_an_online_program_with_a_normalized_reward_fails_at_validation():
+    assert OnlineProgramConfig().reward.norm is None
+    with pytest.raises(ValueError, match="unnormalized"):
+        OnlineProgramConfig(reward=dict(terms={"slew": 1.0}, norm="minmax"))
+
+
 # ---------------------------------------------------------------------------
 # Survey definition and action set
 # ---------------------------------------------------------------------------
@@ -299,7 +305,8 @@ def test_a_training_episode_is_truncated_on_reaching_the_first_held_out_night(en
     assert {i["night_label"] for *_, i in steps} == {"2014-11-10"}
 
 
-def test_termination_only_at_survey_completion_on_depth(model):
+def _nearly_complete_env(model, **online) -> SimBlancoEnv:
+    """Two fields DES has completed except field 0 in Y, 5 of 10 exposures in; episode starts on 2014-11-21."""
     fields = _fields(2)
     exposures = [(0, f) for f in range(4) for _ in range(18)] + [(0, 4)] * 5 + [(1, f) for f in range(5) for _ in range(18)]
     nights = [n for n in TRAIN_BEFORE if str(n) != GAP_NIGHT]   # 40 exposures per night, near the meridian
@@ -308,7 +315,11 @@ def test_termination_only_at_survey_completion_on_depth(model):
             for k, (field_id, f) in enumerate(exposures)]
     rows += [dict(night=pd.Timestamp(TRAIN_AFTER[0]), timestamp=_window_start(TRAIN_AFTER[0]) + dt, field_id=1,
                   filter_idx=0, exptime=90.0) for dt in (0.0, 7200.0)]   # a two-hour window
-    env = _env(model, fields=fields, schedule=pd.DataFrame(rows))
+    return _env(model, fields=fields, schedule=pd.DataFrame(rows), **online)
+
+
+def test_termination_only_at_survey_completion_on_depth(model):
+    env = _nearly_complete_env(model)
     _, info = env.reset(options=dict(start_night=str(TRAIN_AFTER[0])))
     target_depth = DES_NOMINAL_VISITS * np.array([DES_NOMINAL_EXPTIME[b] for b in DES.filters])
     tracker = info["survey_progress_tracker"]
@@ -369,3 +380,93 @@ def test_a_step_that_leaves_no_valid_action_moves_the_clock_forward_inside_the_s
     assert info["dt"] == pytest.approx(info["timestamp"] - t_before)
     assert (np.flatnonzero(info["action_mask"]) // env.nfilters == 1).all()
     assert _airmass(env, 1, info["timestamp"]) <= 1.8
+
+
+# ---------------------------------------------------------------------------
+# Window clock and reward
+# ---------------------------------------------------------------------------
+
+def _window(schedule: pd.DataFrame, night: str) -> tuple[float, float]:
+    """DES's observing window on a night: first exposure start to last exposure end."""
+    n = schedule[schedule["night"] == pd.Timestamp(night)]
+    return n["timestamp"].min(), (n["timestamp"] + n["exptime"]).max()
+
+
+def test_dt_counts_only_time_inside_des_windows_across_a_half_night(env):
+    schedule = _schedule(_fields(50))
+    window_start, window_end = _window(schedule, "2014-11-06")
+    switch = window_end - 100.0   # after DES's second-last exposure, before its last
+    _, info = env.reset(options=dict(start_night="2014-11-06", n_nights=2, switch_ts=switch))
+    assert info["timestamp"] == switch
+    _, _, _, _, info = env.step(_command(env, info))
+    assert info["night_label"] == "2014-11-07"
+    assert info["timestamp"] == _window(schedule, "2014-11-07")[0]
+    assert info["dt"] == pytest.approx(100.0)
+
+
+REWARD_WEIGHTS = {"capped_depth": 1.0, "running_uniformity": 2.0, "slew": 0.5}
+TARGET_DEPTH = DES_NOMINAL_VISITS * np.array([DES_NOMINAL_EXPTIME[b] for b in DES.filters])   # [n_filters] (s)
+
+
+@pytest.fixture(scope="module")
+def reward_env(model):
+    return _env(model, reward=dict(terms=REWARD_WEIGHTS, norm=None, params={"slew": {"decay_time": 30.0}}))
+
+
+def _uniformity(depth: np.ndarray) -> float:
+    """U = -sum_b Var_f(x_fb) for equal target depths per filter, from depth per field-filter."""
+    x = np.minimum(depth, TARGET_DEPTH) / TARGET_DEPTH
+    return -float(x.var(axis=0).sum())
+
+
+def _separation_deg(env, a: int, b: int) -> float:
+    ra, dec = env.lookups.fields["ra"].to_numpy(), env.lookups.fields["dec"].to_numpy()
+    cos = np.sin(dec[a]) * np.sin(dec[b]) + np.cos(dec[a]) * np.cos(dec[b]) * np.cos(ra[a] - ra[b])
+    return float(np.degrees(np.arccos(np.clip(cos, -1.0, 1.0))))
+
+
+def test_reward_terms_on_a_step_that_skips_a_gap(reward_env):
+    env = reward_env
+    schedule = _schedule(_fields(50))
+    gap_start, gap_end = _gap(schedule)
+    t0 = schedule[schedule["timestamp"] < gap_start]["timestamp"].max() - 10.0
+    _, info = env.reset(options=dict(start_night=GAP_NIGHT, switch_ts=t0))
+    depth_before = info["survey_progress_tracker"].depth.copy()
+    last = schedule[schedule["timestamp"] < t0].sort_values("timestamp").iloc[-1]   # DES's previous exposure
+    last_field, last_filter = int(last.field_id), int(last.filter_idx)
+    assert info["field_id"] == last_field
+    field_id, filter_idx = divmod(int(np.flatnonzero(info["action_mask"])[1]), env.nfilters)
+
+    _, reward, _, _, info = env.step(_command(env, info, (field_id, filter_idx)))
+    depth_after = info["survey_progress_tracker"].depth
+    assert info["timestamp"] == gap_end
+
+    W = 50 * TARGET_DEPTH.sum()
+    T = sum(np.subtract(*_window(schedule, str(n))[::-1]) for n in NIGHTS)
+    exposure_end = info["step_record"]["t_start"] + DES_NOMINAL_EXPTIME[DES.filters[filter_idx]]
+    gain = depth_after[field_id, filter_idx] - depth_before[field_id, filter_idx]
+    u_term = (_uniformity(depth_before) * (exposure_end - t0) + _uniformity(depth_after) * (gap_end - exposure_end)) / T
+    dead_time = BLANCO.parameters.dead_time(_separation_deg(env, last_field, field_id), last_filter != filter_idx)
+    slew = np.exp(-(dead_time - 28.6) / 30.0)
+
+    expected = {"capped_depth": gain / W, "running_uniformity": u_term, "slew": slew}
+    assert info["reward_terms"] == pytest.approx(expected, rel=1e-6)
+    assert reward == pytest.approx(sum(REWARD_WEIGHTS[k] * v for k, v in expected.items()), rel=1e-6)
+    assert gain > 0 and u_term < 0 and 0 < slew <= 1
+
+
+def test_capped_depth_pays_depth_up_to_target_and_nothing_past_it(model):
+    env = _nearly_complete_env(model, reward=dict(terms={"capped_depth": 1.0}, norm=None))
+    _, info = env.reset(options=dict(start_night=str(TRAIN_AFTER[0])))
+    W = 2 * TARGET_DEPTH.sum()   # 8100 s
+    target = TARGET_DEPTH[4]     # field 0 in Y: 450 s
+    rewards, depths = [], [info["survey_progress_tracker"].depth[0, 4]]
+    terminated = False
+    while not terminated:
+        _, reward, terminated, _, info = env.step(_command(env, info, (0, 4)))
+        rewards.append(reward)
+        depths.append(info["survey_progress_tracker"].depth[0, 4])
+    np.testing.assert_allclose(np.array(rewards[:-1]) * W, np.diff(depths)[:-1], rtol=1e-9)
+    assert rewards[-1] * W == pytest.approx(target - depths[-2], rel=1e-9)
+    assert depths[-1] - depths[-2] > target - depths[-2] > 0   # the last exposure went past target
+    assert info["reward_terms"] == {"capped_depth": rewards[-1]}

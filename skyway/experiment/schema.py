@@ -594,6 +594,14 @@ class OnlineProgramConfig(BaseModel):
             raise ValueError(f"held_out_blocks must equal HELD_OUT_BLOCKS {list(HELD_OUT_BLOCKS)}; got {v}.")
         return v
 
+    @field_validator("reward")
+    @classmethod
+    def validate_reward(cls, v: RewardConfig) -> RewardConfig:
+        """Refuse a normalized reward: online programs use the unnormalized environment reward."""
+        if v.norm is not None:
+            raise ValueError(f"online programs use an unnormalized reward (reward.norm: null); got '{v.norm}'.")
+        return v
+
 
 class ExperimentConfig(BaseModel):
     experiment_name: str

@@ -40,16 +40,19 @@ class EpisodeContext:
 @dataclass(frozen=True, eq=False)
 class SurveyDefinition:
     """
-    Fields, filters, and target visit counts a scheduler is asked to complete.
+    Fields, filters, and target visit counts a scheduler is asked to complete, and the time it has to do so.
 
     Parameters
     ----------
     fields_table : pd.DataFrame
         One row per (field, filter) to observe, with the columns `LookupTables.from_fields_table` reads: `field_id`,
         `ra` and `dec` (radians), `filter`, `count`, and `exptime` (s).
+    planned_observing_time : float
+        Survey's planned observing time T (s): the summed length of its observing windows.
     """
 
     fields_table: pd.DataFrame
+    planned_observing_time: float
 
 
 class SurveyDefinitionSource(Protocol):
@@ -76,19 +79,22 @@ class SurveyDefinitionSource(Protocol):
 class DESNominalSource:
     """
     The DES wide survey's nominal design: every wide-survey field, DES_NOMINAL_VISITS visits in each DES band at
-    DES_NOMINAL_EXPTIME. Ignores the generator and the episode context, and returns the same definition every time.
+    DES_NOMINAL_EXPTIME, over DES's observing windows. Ignores the generator and the episode context, and returns
+    the same definition every time.
 
     Parameters
     ----------
     fields : pd.DataFrame
         Wide-survey fields indexed by field_id 0..N-1, with `ra` and `dec` in radians.
+    planned_observing_time : float
+        Summed length of DES's observing windows (s).
     """
 
-    def __init__(self, fields: pd.DataFrame) -> None:
+    def __init__(self, fields: pd.DataFrame, planned_observing_time: float) -> None:
         rows = [dict(field_id=int(fid), ra=f.ra, dec=f.dec, filter=b, count=DES_NOMINAL_VISITS,
                      exptime=DES_NOMINAL_EXPTIME[b])
                 for fid, f in fields.iterrows() for b in DES.filters]
-        self._definition = SurveyDefinition(pd.DataFrame(rows))
+        self._definition = SurveyDefinition(pd.DataFrame(rows), planned_observing_time)
 
     def __call__(self, rng: np.random.Generator, episode_context: Optional[EpisodeContext]) -> SurveyDefinition:
         """

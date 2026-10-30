@@ -81,6 +81,8 @@ class RewardTerm(str, Enum):
     SLEW = "slew"
     EXPERT = "expert"
     UNIFORMITY = "uniformity"
+    CAPPED_DEPTH = "capped_depth"              # depth gain up to target depth, per unit total target depth
+    RUNNING_UNIFORMITY = "running_uniformity"  # depth-completion uniformity U times window time, per planned time
 
 
 class AcceptanceRule(str, Enum):
