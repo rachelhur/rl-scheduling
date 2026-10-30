@@ -114,3 +114,15 @@ def test_needed_candidates_update_matches_full_update(use_double):
         assert needed_metrics[key] == pytest.approx(value, rel=1e-5, abs=1e-6), key
     for (name, p_full), p_needed in zip(full.policy.named_parameters(), needed.policy.parameters()):
         torch.testing.assert_close(p_needed.grad, p_full.grad, rtol=1e-5, atol=1e-6, msg=name)
+
+
+@pytest.mark.parametrize("use_double", [True, False])
+@pytest.mark.parametrize("score_needed_candidates", [False, True])
+def test_target_does_not_bootstrap_from_a_next_state_with_no_valid_action(use_double, score_needed_candidates):
+    """A truncated transition whose s' has no valid action has nothing left to collect: its target is r."""
+    algorithm = _score_net_algorithm(seed=1, use_double=use_double, score_needed_candidates=score_needed_candidates)
+    state, actions, rewards, next_state, _, masks, next_masks, *rest = _random_batch()
+    batch = (state, actions, rewards, next_state, torch.zeros_like(rewards, dtype=torch.bool), masks,
+             torch.zeros_like(next_masks), *rest)
+    metrics = algorithm.train_step(batch, epoch_num=0, compute_metrics=True)
+    assert metrics["q_target_mean"] == pytest.approx(rewards.mean().item(), rel=1e-6, abs=1e-6)

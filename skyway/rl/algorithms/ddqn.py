@@ -144,8 +144,7 @@ class DDQN(AlgorithmBase):
                 next_q = next_q.masked_fill(~next_masks, mask_val)
                 target_q_state = next_q.max(dim=1)[0]
 
-            discount = torch.exp(-batch_dict["dt"] / self.discount_timescale_s) if "dt" in batch_dict else self.gamma
-            q_expected = rewards + discount * target_q_state * (1 - dones)
+            q_expected = self._td_target(batch_dict, target_q_state)
 
         return q_vals_all, q_val, q_expected
 
@@ -181,10 +180,31 @@ class DDQN(AlgorithmBase):
             else:
                 target_q_state = q_next.max(dim=1)[0]
 
-            discount = torch.exp(-batch_dict["dt"] / self.discount_timescale_s) if "dt" in batch_dict else self.gamma
-            q_expected = batch_dict["rewards"] + discount * target_q_state * (1 - batch_dict["dones"])
+            q_expected = self._td_target(batch_dict, target_q_state)
 
         return q_val, q_expected
+
+    def _td_target(self, batch_dict: dict, target_q_state: torch.Tensor) -> torch.Tensor:
+        """
+        TD target y = r + discount * Q_target(s', a*) * (1 - done) * any(valid actions at s').
+
+        The discount is exp(-dt / tau) when the batch has dt, else gamma.
+
+        Parameters
+        ----------
+        batch_dict : dict
+            Batch with rewards, dones, next_action_masks, and optionally dt (s).
+        target_q_state : torch.Tensor
+            Q_target(s', a*), shape (batch,).
+
+        Returns
+        -------
+        torch.Tensor
+            TD target, shape (batch,).
+        """
+        discount = torch.exp(-batch_dict["dt"] / self.discount_timescale_s) if "dt" in batch_dict else self.gamma
+        bootstrap = (1 - batch_dict["dones"]) * batch_dict["next_action_masks"].any(dim=1)   # [batch]
+        return batch_dict["rewards"] + discount * target_q_state * bootstrap
 
     def _q_at_actions(self, net: torch.nn.Module, x_glob: torch.Tensor, x_cand: torch.Tensor,
                       actions: torch.Tensor) -> torch.Tensor:
