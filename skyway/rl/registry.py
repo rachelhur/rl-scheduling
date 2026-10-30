@@ -271,6 +271,7 @@ def build_algorithm(cfg: ExperimentConfig, device: torch.device):
                 use_double=use_double,
                 discount_timescale_s=(None if cfg.model.discount_timescale_min is None
                                       else cfg.model.discount_timescale_min * 60.0),
+                score_needed_candidates=cfg.model.network == Network.CONTEXTUAL_SCORE_MLP,
                 lr_scheduler=cfg.train.lr_scheduler,
                 lr_scheduler_kwargs=cfg.train.lr_scheduler_kwargs,
                 lr_scheduler_epoch_start=cfg.train.lr_sched_epoch_start,

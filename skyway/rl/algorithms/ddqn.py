@@ -19,6 +19,11 @@ class DDQN(AlgorithmBase):
     carries a trailing `dt` (seconds) uses d = exp(-dt / discount_timescale_s)
     and needs `discount_timescale_s` set; a batch without it uses d = gamma.
     A truncated transition is stored with terminated false, so it bootstraps.
+
+    With `score_needed_candidates`, for a policy and target with `get_candidate_q_values`, the update scores only
+    the taken candidate of s, the candidates of s' with a valid action (policy for double DQN, target for vanilla
+    DQN), and, for double DQN, the target's candidate of a*. Metrics get the full Q table from a separate
+    no-gradient pass. Gives a speedup.
     """
     name = Algorithm.DDQN
 
@@ -32,6 +37,7 @@ class DDQN(AlgorithmBase):
         tau: float = 0.005,
         use_double: bool = True,
         discount_timescale_s: float | None = None,
+        score_needed_candidates: bool = False,
         lr_scheduler=None,
         lr_scheduler_kwargs=None,
         lr_scheduler_epoch_start: int = 1,
@@ -47,7 +53,7 @@ class DDQN(AlgorithmBase):
             lr_scheduler_num_epochs=lr_scheduler_num_epochs,
             device=device,
         )
-        
+
         assert loss_function is not None, "loss_function must be provided"
 
         self.loss_function = loss_function
@@ -55,6 +61,7 @@ class DDQN(AlgorithmBase):
         self.tau = tau
         self.use_double = use_double
         self.discount_timescale_s = discount_timescale_s
+        self.score_needed_candidates = score_needed_candidates
 
         self.target_net = target.to(device)
         self.target_net.eval()
@@ -66,8 +73,8 @@ class DDQN(AlgorithmBase):
     # ----------------------------------------------------------------------- #
 
     def _unpack_batch(self, batch) -> dict:
-        
-        (state, actions_flat, rewards, next_state, 
+
+        (state, actions_flat, rewards, next_state,
          dones, action_masks, next_action_masks, candidate_states, next_candidate_states, slew_dists, *dt) = batch
 
         batch_dict = {
@@ -86,11 +93,18 @@ class DDQN(AlgorithmBase):
         return batch_dict
 
     def _compute_loss(self, batch_dict, candidate_grid=None, compute_metrics=False):
-        q_vals_all, q_val, q_expected = self._forward_q(batch_dict)
+        if self.score_needed_candidates:
+            q_val, q_expected = self._forward_q_needed(batch_dict)
+            q_vals_all = None
+        else:
+            q_vals_all, q_val, q_expected = self._forward_q(batch_dict)
         loss = self._td_loss(q_val, q_expected)
 
         metrics = {}
         if compute_metrics:
+            if q_vals_all is None:
+                with torch.no_grad():
+                    q_vals_all = self.policy.get_q_values(batch_dict["state"], batch_dict["candidate_states"])
             metrics = self._build_metrics(q_vals_all, q_val, q_expected, batch_dict, candidate_grid)
         return loss, metrics
 
@@ -134,6 +148,65 @@ class DDQN(AlgorithmBase):
             q_expected = rewards + discount * target_q_state * (1 - dones)
 
         return q_vals_all, q_val, q_expected
+
+    def _forward_q_needed(self, batch_dict: dict) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        Taken-action Q and TD target of `_forward_q`, scoring only the candidates they need.
+
+        Parameters
+        ----------
+        batch_dict : dict
+            Output of `_unpack_batch`.
+
+        Returns
+        -------
+        q_val : torch.Tensor
+            Q(s, a) of the taken action, shape (batch,).
+        q_expected : torch.Tensor
+            TD target y, no gradient, shape (batch,).
+        """
+        next_state            = batch_dict["next_state"]
+        next_candidate_states = batch_dict["next_candidate_states"]
+        actions               = batch_dict["actions"].squeeze(1)                      # [batch]
+
+        q_val = self._q_at_actions(self.policy, batch_dict["state"], batch_dict["candidate_states"], actions)  # [batch]
+
+        with torch.no_grad():
+            valid_net = self.policy if self.use_double else self.target_net
+            q_next = self._valid_q_values(valid_net, next_state, next_candidate_states,
+                                          batch_dict["next_action_masks"])             # [batch, n_actions]
+            if self.use_double:
+                a_best = q_next.argmax(1)                                                  # [batch]
+                target_q_state = self._q_at_actions(self.target_net, next_state, next_candidate_states, a_best)
+            else:
+                target_q_state = q_next.max(dim=1)[0]
+
+            discount = torch.exp(-batch_dict["dt"] / self.discount_timescale_s) if "dt" in batch_dict else self.gamma
+            q_expected = batch_dict["rewards"] + discount * target_q_state * (1 - batch_dict["dones"])
+
+        return q_val, q_expected
+
+    def _q_at_actions(self, net: torch.nn.Module, x_glob: torch.Tensor, x_cand: torch.Tensor,
+                      actions: torch.Tensor) -> torch.Tensor:
+        """Q of one flat action per batch element, scoring only its candidate; shape (batch,)."""
+        n_filters = net.num_filters
+        batch_idx = torch.arange(actions.size(0), device=actions.device)
+        q = net.get_candidate_q_values(x_glob, x_cand, batch_idx, actions // n_filters)  # [batch, n_filters]
+        return q.gather(1, (actions % n_filters).unsqueeze(1)).squeeze(1)
+
+    def _valid_q_values(self, net: torch.nn.Module, x_glob: torch.Tensor, x_cand: torch.Tensor,
+                        masks: torch.Tensor) -> torch.Tensor:
+        """Q table with the lowest finite value at invalid actions, scoring only candidates with a valid action;
+        shape (batch, n_actions)."""
+        n_filters = net.num_filters
+        batch_size, n_cands = x_cand.shape[:2]
+        cand_valid = masks.view(batch_size, n_cands, n_filters).any(dim=2)                # [batch, n_cands]
+        batch_idx, cand_idx = cand_valid.nonzero(as_tuple=True)                           # [n_rows]
+        q_rows = net.get_candidate_q_values(x_glob, x_cand, batch_idx, cand_idx)          # [n_rows, n_filters]
+        mask_val = torch.finfo(q_rows.dtype).min
+        q = q_rows.new_full((batch_size, n_cands, n_filters), mask_val)                  # [batch, n_cands, n_filters]
+        q[batch_idx, cand_idx] = q_rows
+        return q.view(batch_size, -1).masked_fill(~masks, mask_val)
 
     def _td_loss(self, q_val, q_expected) -> torch.Tensor:
         return self.loss_function(q_val, q_expected)

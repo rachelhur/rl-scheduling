@@ -68,6 +68,7 @@ class AlgorithmBase(ABC):
         self.device = device
         self.device_type_str = 'cuda' if 'cuda' in str(self.device) else 'cpu'
         self.amp_dtype = torch.bfloat16
+        self.use_amp = True
         
         self.policy = policy.to(self.device)
         self.optimizer = optimizer
@@ -87,7 +88,7 @@ class AlgorithmBase(ABC):
 
         batch_dict = self._unpack_batch(batch)
 
-        with torch.amp.autocast(self.device_type_str, dtype=self.amp_dtype):
+        with torch.amp.autocast(self.device_type_str, dtype=self.amp_dtype, enabled=self.use_amp):
             loss, metrics = self._compute_loss(
                 batch_dict, candidate_grid=candidate_grid, compute_metrics=compute_metrics
             )
@@ -106,7 +107,7 @@ class AlgorithmBase(ABC):
         batch_dict = self._unpack_batch(batch)
 
         with torch.no_grad():
-            with torch.amp.autocast(self.device_type_str, dtype=self.amp_dtype):
+            with torch.amp.autocast(self.device_type_str, dtype=self.amp_dtype, enabled=self.use_amp):
                 loss, metrics = self._compute_loss(
                     batch_dict, candidate_grid=candidate_grid, compute_metrics=True
                 )

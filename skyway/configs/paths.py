@@ -341,6 +341,11 @@ class RunPaths:
         """Online reward weights w_U and w_slew from the calibration replay, with the sums they balance."""
         return self.metrics / "reward_calibration_weights.json"
 
+    @property
+    def pass_check_report(self) -> Path:
+        """Online stage's pass-check report: each check's value, threshold, and verdict, and the evaluation metrics."""
+        return self.metrics / "pass_check.md"
+
     def dataset_cache(self, split: str = "val") -> Path:
         """Cached normalized dataset for one split: checkpoints/<split>_dataset_cache.pt."""
         return self.checkpoints / f"{split}_dataset_cache.pt"

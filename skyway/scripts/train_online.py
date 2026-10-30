@@ -161,6 +161,7 @@ def main() -> None:
             night_split=night_split(sorted(schedule["night"].unique()), cfg), outdir=run_paths.configs)
         del env
         algorithm = build_algorithm(cfg, device=device)
+        algorithm.use_amp = False
         collector = RolloutCollector(env_fns=[make_env] * train_cfg.num_workers, policy=algorithm.policy,
                                      buffer=buffer, seed=cfg.train.seed, device=device)
         trainer = OnlineTrainer(algorithm=algorithm, collector=collector, run_paths=run_paths,

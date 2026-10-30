@@ -137,6 +137,30 @@ class ContextualScoreMLP(nn.Module):
         joint_action_scores = scores.view(batch_size, -1)
         return joint_action_scores
 
+    def score_rows(self, x_glob: torch.Tensor, x_rows: torch.Tensor, batch_idx: torch.Tensor) -> torch.Tensor:
+        """
+        Scores of selected candidates, each with the global state of its batch element.
+
+        Parameters
+        ----------
+        x_glob : torch.Tensor
+            Global states, shape (batch, global_dim).
+        x_rows : torch.Tensor
+            Candidate features of the selected candidates, shape (n_rows, cand_feat_dim).
+        batch_idx : torch.Tensor
+            Batch element of each row, long, shape (n_rows,).
+
+        Returns
+        -------
+        torch.Tensor
+            Scores, shape (n_rows, score_dim); row i equals `forward`'s scores of that candidate.
+        """
+        g = x_glob if self.global_encoder is None else self.global_encoder(x_glob)
+        g_rows = g[batch_idx]                    # (n_rows, g_dim)
+        if self.use_contextual_gating:
+            x_rows = x_rows * self.gate_net(g_rows)
+        return self.net(torch.cat((g_rows, x_rows), dim=-1))
+
 
 class DualStreamMLP(nn.Module):
     def __init__(self, global_dim, cand_feat_dim, hidden_dim, score_dim=1, activation=None,

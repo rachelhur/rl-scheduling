@@ -19,7 +19,29 @@ class QFlatPolicy(QPolicyBase):
 
     def get_q_values(self, x_glob, x_cand) -> torch.Tensor:
         return self.core_net(x_glob=x_glob, x_cand=x_cand)
-    
+
+    def get_candidate_q_values(self, x_glob: torch.Tensor, x_cand: torch.Tensor, batch_idx: torch.Tensor,
+                               cand_idx: torch.Tensor) -> torch.Tensor:
+        """
+        Q-values of the filters of selected candidates, for a core net with `score_rows` (`ContextualScoreMLP`).
+
+        Parameters
+        ----------
+        x_glob : torch.Tensor
+            Global states, shape (batch, global_dim).
+        x_cand : torch.Tensor
+            Candidate states, shape (batch, n_candidates, cand_feat_dim).
+        batch_idx, cand_idx : torch.Tensor
+            Batch element and candidate of each selected row, long, shape (n_rows,).
+
+        Returns
+        -------
+        torch.Tensor
+            Q-values, shape (n_rows, num_filters); row i is `get_q_values(...)[batch_idx[i]]` at the actions of
+            candidate cand_idx[i].
+        """
+        return self.core_net.score_rows(x_glob, x_cand[batch_idx, cand_idx], batch_idx)
+
 
 class QAutoregressivePolicy(QPolicyBase):
     """Builds the full flat Q-table from an autoregressive network.

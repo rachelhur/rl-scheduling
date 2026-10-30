@@ -39,6 +39,7 @@ include = ["skyway*"]
 build-train-lookups = "skyway.scripts.build_train_lookups:main"
 build-site-conditions = "skyway.scripts.build_site_conditions:main"
 run-train = "skyway.scripts.train:main"
+run-train-online = "skyway.scripts.train_online:main"
 run-eval = "skyway.scripts.evaluate:main"
 run-model-compare = "skyway.scripts.compare_models:main"
 run-offline-scheduler = "skyway.scripts.run_offline_scheduler:main"
