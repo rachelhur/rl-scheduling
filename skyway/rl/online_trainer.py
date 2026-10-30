@@ -1,0 +1,187 @@
+"""Online training loop: collect epsilon-greedy policy steps into a replay buffer and train the Q-network on it."""
+from __future__ import annotations
+
+import logging
+import pickle
+import time
+from collections import defaultdict
+
+import numpy as np
+
+from skyway.configs.paths import RunPaths
+from skyway.experiment.schema import OnlineTrainConfig
+from skyway.rl.algorithms.base import AlgorithmBase
+from skyway.rl.checkpointer import Checkpointer
+from skyway.rl.rollouts import RolloutCollector
+
+logger = logging.getLogger(__name__)
+
+
+def linear_epsilon(env_steps: int, start: float, end: float, decay_steps: int) -> float:
+    """
+    Exploration probability after env_steps policy steps.
+
+    epsilon = start + (end - start) * min(env_steps / decay_steps, 1)
+
+    Parameters
+    ----------
+    env_steps : int
+        Policy steps collected so far.
+    start, end : float
+        Epsilon at step 0 and from decay_steps on.
+    decay_steps : int
+        Steps of the linear decay.
+
+    Returns
+    -------
+    float
+        Epsilon.
+    """
+    return start + (end - start) * min(env_steps / decay_steps, 1.0)
+
+
+def discounted_return(rewards: np.ndarray, dt: np.ndarray, timescale_s: float) -> tuple[float, float]:
+    """
+    Realized discounted return from an episode's first state, and the discount weight left at its end.
+
+    G_0 = sum_k r_k * exp(-sum_{j<k} dt_j / tau),    w_end = exp(-sum_k dt_k / tau)
+
+    Parameters
+    ----------
+    rewards, dt : np.ndarray
+        Reward and duration (s) of each policy step.
+    timescale_s : float
+        Discount timescale tau (s).
+
+    Returns
+    -------
+    G_0 : float
+        Discounted return.
+    w_end : float
+        Discount weight of the episode's last next state.
+    """
+    t_before = np.concatenate([[0.0], np.cumsum(dt)])   # [n_steps + 1]
+    w = np.exp(-t_before / timescale_s)
+    return float(np.sum(rewards * w[:-1])), float(w[-1])
+
+
+def episode_q_metrics(episodes: list[dict], timescale_s: float) -> dict:
+    """
+    Q at episode starts against the realized discounted return, plain and bootstrapped at the episode's end.
+
+    q_ratio_realized = mean(q_first) / mean(G_0); q_ratio_bootstrapped = mean(q_first) / mean(G_0 + w_end * q_last).
+
+    Parameters
+    ----------
+    episodes : list of dict
+        Finished episodes from `RolloutCollector.episodes`.
+    timescale_s : float
+        Discount timescale tau (s).
+
+    Returns
+    -------
+    dict
+        episodes, mean_episode_return (undiscounted), q_first, discounted_return, bootstrapped_return, tail_weight
+        (mean w_end), q_ratio_realized, q_ratio_bootstrapped; NaN values when no episode finished.
+    """
+    if not episodes:
+        keys = ("mean_episode_return", "q_first", "discounted_return", "bootstrapped_return", "tail_weight",
+                "q_ratio_realized", "q_ratio_bootstrapped")
+        return dict(episodes=0, **{k: float("nan") for k in keys})
+    g, w = np.array([discounted_return(e["rewards"], e["dt"], timescale_s) for e in episodes]).T
+    q_first = np.mean([e["q_first"] for e in episodes])
+    boot = np.mean(g + w * np.array([e["q_last"] for e in episodes]))
+    return dict(episodes=len(episodes), mean_episode_return=float(np.mean([e["rewards"].sum() for e in episodes])),
+                q_first=float(q_first), discounted_return=float(g.mean()), bootstrapped_return=float(boot),
+                tail_weight=float(w.mean()), q_ratio_realized=float(q_first / g.mean()),
+                q_ratio_bootstrapped=float(q_first / boot))
+
+
+class OnlineTrainer:
+    """
+    Trains a Q-learning algorithm from scratch on the policy's own experience.
+
+    Each iteration collects `steps_per_update` policy steps at the current epsilon, then, once the buffer holds
+    `learning_starts` transitions, takes one gradient update per `steps_per_update` steps collected. At every
+    `eval_interval` policy steps, and at the end of the budget, it saves the weights with the NormStats to
+    `RunPaths.step_checkpoint`, exports `model.pt`, and appends the training metrics to `RunPaths.train_metrics`.
+
+    Parameters
+    ----------
+    algorithm : AlgorithmBase
+        Algorithm whose `policy` the collector acts with, with a time-based discount (`discount_timescale_s`).
+    collector : RolloutCollector
+        Collector whose replay buffer the updates sample from.
+    run_paths : RunPaths
+        Run directory layout.
+    train_cfg : OnlineTrainConfig
+        Budget, evaluation interval, buffer, and exploration settings.
+    batch_size : int
+        Transitions per gradient update.
+    norm_stats : dict
+        NormStats of the observation, as `NormStats.to_dict()`, embedded in every checkpoint.
+    """
+
+    def __init__(self, algorithm: AlgorithmBase, collector: RolloutCollector, run_paths: RunPaths,
+                 train_cfg: OnlineTrainConfig, batch_size: int, norm_stats: dict):
+        self.algorithm = algorithm
+        self.collector = collector
+        self.buffer = collector.buffer
+        self.run_paths = run_paths
+        self.cfg = train_cfg
+        self.batch_size = batch_size
+        self.norm_stats = norm_stats
+        self.checkpointer = Checkpointer(run_paths.checkpoints)
+        self.metrics: dict[str, list] = defaultdict(list)
+
+    def fit(self) -> dict[str, list]:
+        """
+        Train for `total_env_steps` policy steps.
+
+        Returns
+        -------
+        dict
+            Metrics per checkpoint: env_steps, updates, epsilon, buffer_size, steps_per_s, the
+            `episode_q_metrics` of the episodes finished since the last checkpoint, and the last update's algorithm
+            metrics.
+        """
+        cfg = self.cfg
+        env_steps = updates = 0
+        next_eval = cfg.eval_interval
+        n_episodes = 0
+        update_metrics: dict = {}
+        t0 = time.time()
+        while env_steps < cfg.total_env_steps:
+            epsilon = linear_epsilon(env_steps, cfg.epsilon_start, cfg.epsilon_end, cfg.epsilon_decay_steps)
+            before = env_steps
+            env_steps += self.collector.collect(cfg.steps_per_update, epsilon)
+            at_eval = env_steps >= next_eval or env_steps >= cfg.total_env_steps
+            if len(self.buffer) >= cfg.learning_starts:
+                n_updates = env_steps // cfg.steps_per_update - before // cfg.steps_per_update
+                for k in range(n_updates):
+                    metrics = self.algorithm.train_step(self.buffer.sample(self.batch_size), epoch_num=updates,
+                                                        compute_metrics=at_eval and k == n_updates - 1)
+                    updates += 1
+                    if metrics:
+                        update_metrics = metrics
+            if not at_eval:
+                continue
+            episodes = self.collector.episodes[n_episodes:]
+            n_episodes = len(self.collector.episodes)
+            row = dict(env_steps=env_steps, updates=updates, epsilon=epsilon, buffer_size=len(self.buffer),
+                       steps_per_s=env_steps / (time.time() - t0),
+                       **episode_q_metrics(episodes, self.algorithm.discount_timescale_s), **update_metrics)
+            for k, v in row.items():
+                self.metrics[k].append(v)
+            self._save(env_steps)
+            logger.info(" | ".join(f"{k} = {v:.4g}" if isinstance(v, float) else f"{k} = {v}" for k, v in row.items()))
+            next_eval += cfg.eval_interval
+        return dict(self.metrics)
+
+    def _save(self, env_steps: int) -> None:
+        """Weights at env_steps, the deployment model, and the metrics so far."""
+        self.checkpointer.save_periodic(algorithm=self.algorithm, path=self.run_paths.step_checkpoint(env_steps),
+                                        epoch=env_steps, val_metrics={}, norm_stats=self.norm_stats)
+        self.checkpointer.export_deployment_model(self.algorithm.policy, norm_stats=self.norm_stats)
+        with open(self.run_paths.train_metrics, "wb") as f:
+            pickle.dump(dict(self.metrics), f)

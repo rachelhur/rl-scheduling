@@ -588,9 +588,46 @@ class SiteConditionsConfig(BaseModel):
     nominal_cloud: float = 0.0
 
 
+class OnlineTrainConfig(BaseModel):
+    """
+    Online training: budget, evaluation interval, rollout workers, replay buffer, and epsilon-greedy exploration.
+
+    Batch size, learning rate, and seed are `train`'s; the target-network update rate is `model.tau`.
+
+    Parameters
+    ----------
+    total_env_steps : int
+        Training budget in policy steps, summed over workers.
+    eval_interval : int
+        Policy steps between checkpoints, each saved with the training metrics so far.
+    num_workers : int
+        Parallel `SimBlancoEnv` workers; with one, the env runs in the training process.
+    buffer_capacity : int
+        Transitions kept in the replay buffer.
+    learning_starts : int
+        Transitions in the buffer before the first gradient update.
+    steps_per_update : int
+        Policy steps collected per gradient update.
+    epsilon_start, epsilon_end : float
+        Exploration probability at the first policy step and after epsilon_decay_steps.
+    epsilon_decay_steps : int
+        Policy steps over which epsilon falls linearly from epsilon_start to epsilon_end.
+    """
+
+    total_env_steps: int = Field(default=2_000_000, gt=0)
+    eval_interval: int = Field(default=250_000, gt=0)
+    num_workers: int = Field(default=1, ge=1)
+    buffer_capacity: int = Field(default=100_000, gt=0)
+    learning_starts: int = Field(default=10_000, ge=0)
+    steps_per_update: int = Field(default=4, ge=1)
+    epsilon_start: float = Field(default=1.0, ge=0.0, le=1.0)
+    epsilon_end: float = Field(default=0.05, ge=0.0, le=1.0)
+    epsilon_decay_steps: int = Field(default=500_000, ge=1)
+
+
 class OnlineProgramConfig(BaseModel):
     """
-    Online-RL program: episode sampler, site conditions, held-out blocks, and the stage's reward.
+    Online-RL program: episode sampler, site conditions, held-out blocks, the stage's reward, and online training.
 
     Parameters
     ----------
@@ -605,6 +642,8 @@ class OnlineProgramConfig(BaseModel):
         HELD_OUT_BLOCKS.
     reward : RewardConfig
         The stage's reward, unnormalized by default.
+    train : OnlineTrainConfig
+        Online training settings.
     """
 
     k_nights: int = Field(default=5, ge=1)
@@ -612,6 +651,7 @@ class OnlineProgramConfig(BaseModel):
     site_conditions: SiteConditionsConfig = Field(default_factory=SiteConditionsConfig)
     held_out_blocks: list[HeldOutBlock] = Field(default_factory=lambda: list(HELD_OUT_BLOCKS))
     reward: RewardConfig = Field(default_factory=lambda: RewardConfig(norm=None))
+    train: OnlineTrainConfig = Field(default_factory=OnlineTrainConfig)
 
     @field_validator("held_out_blocks")
     @classmethod

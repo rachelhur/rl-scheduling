@@ -83,5 +83,15 @@ online:
     terms:
       uniformity: 1.0               # change in visit-count uniformity per exposure
     norm: null
+  train:                            # online training: budget, checkpoint interval, workers, buffer, exploration
+    total_env_steps: 2000000        # policy steps, summed over workers
+    eval_interval: 250000
+    num_workers: 16
+    buffer_capacity: 100000
+    learning_starts: 10000
+    steps_per_update: 4
+    epsilon_start: 1.0
+    epsilon_end: 0.05
+    epsilon_decay_steps: 500000
 
 device: cuda

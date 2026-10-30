@@ -221,6 +221,8 @@ class RunPaths:
     CHECKPOINT_HISTORY = "checkpoint_history.json"
     PERIODIC_CHECKPOINT = "epoch_{epoch:03d}.pt"
     PERIODIC_CHECKPOINT_GLOB = "epoch_*.pt"
+    STEP_CHECKPOINT = "step_{env_steps:09d}.pt"
+    STEP_CHECKPOINT_GLOB = "step_*.pt"
     BEST_CHECKPOINT_GLOB = "checkpoint_epoch_*_metric_*.pt"
 
     def __post_init__(self):
@@ -269,6 +271,21 @@ class RunPaths:
             checkpoints/epoch_<epoch>.pt
         """
         return self.checkpoints / self.PERIODIC_CHECKPOINT.format(epoch=epoch)
+
+    def step_checkpoint(self, env_steps: int) -> Path:
+        """Online-training weights saved every `online.train.eval_interval` policy steps.
+
+        Parameters
+        ----------
+        env_steps : int
+            Policy steps collected when the weights were saved.
+
+        Returns
+        -------
+        Path
+            checkpoints/step_<env_steps>.pt
+        """
+        return self.checkpoints / self.STEP_CHECKPOINT.format(env_steps=env_steps)
 
     @property
     def metrics(self) -> Path:
