@@ -27,7 +27,19 @@ data:
     - is_filter
     - sky_brightness
     - global_mean_tiling
+    - mean_completion         # per band, visit counts
+    - mean_depth_completion   # per band, depth
+    - t_window_left
     - fwhm
+    - fwhm_age
+    - sky_residual            # per band
+    - sky_residual_age        # per band
+    - cloud
+    - cloud_age
+  condition_forecasters:      # forecaster of each condition feature's quantity
+    seeing: nominal
+    sky: nominal
+    cloud: nominal
   bin_features: []
   field_features:
     - el

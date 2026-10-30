@@ -13,6 +13,7 @@ _FILTER_DEP_FEATURE_NAMES = [
      # global features
     'global_mean_tiling',
     'urgency', 'sky_brightness', 'is_filter', 'survey_progress',
+    'mean_completion', 'mean_depth_completion', 'sky_residual', 'sky_residual_age',
     # bin features
     'min_tiling', 'num_unvisited_fields', 'num_incomplete_fields', 't_since_last_visit',
     'rel_min_tiling', 'rel_num_unvisited_fields', 'rel_num_incomplete_fields', 'rel_t_since_last_visit',
@@ -64,6 +65,9 @@ _GLOBAL_FEATURES = [
     "sky_brightness",   # always use
     "moon_phase",     # always use
     "fwhm",
+    "mean_completion", "mean_depth_completion",   # per-band target-weighted mean visit-count / depth completion
+    "t_window_left",   # hours left in the observing window
+    "fwhm_age", "sky_residual", "sky_residual_age", "cloud", "cloud_age",   # condition features from forecasters
 ]
 
 
@@ -168,6 +172,14 @@ _ALLOWED_NORMS_PER_FEATURE = {
     't_until_set': {'fractional'},
     't_since_last_visit': {'fractional', 'z_score', 'log', None},
     'global_mean_tiling': {'fractional'},
+    'mean_completion': {'z_score'},
+    'mean_depth_completion': {'z_score'},
+    't_window_left': {'z_score'},
+    'fwhm_age': {'z_score'},
+    'sky_residual': {'z_score'},
+    'sky_residual_age': {'z_score'},
+    'cloud': {'z_score'},
+    'cloud_age': {'z_score'},
 }
 
 _DEFAULT_NORM_MAPPING = {
@@ -221,6 +233,14 @@ _DEFAULT_NORM_MAPPING = {
     't_until_set': ['fractional'],
     't_since_last_visit': ['z_score'],
     'global_mean_tiling': ['fractional'],
+    'mean_completion': ['z_score'],
+    'mean_depth_completion': ['z_score'],
+    't_window_left': ['z_score'],
+    'fwhm_age': ['z_score'],
+    'sky_residual': ['z_score'],
+    'sky_residual_age': ['z_score'],
+    'cloud': ['z_score'],
+    'cloud_age': ['z_score'],
 }
 
 """

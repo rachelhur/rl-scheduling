@@ -244,6 +244,67 @@ def compute_global_urgency_features(
         )
     return out
 
+
+def compute_global_mean_completion_features(counts: np.ndarray, targets: np.ndarray,
+                                            survey: SurveyProfile = DES) -> dict:
+    """Per-filter target-weighted mean visit-count completion m_b, the uniformity reward's band mean.
+
+    Parameters
+    ----------
+    counts : np.ndarray
+        Visit counts per field-filter, shape (n_fields, n_filters).
+    targets : np.ndarray
+        Target visits per field-filter, shape (n_fields, n_filters); in-plan where > 0.
+    survey : SurveyProfile
+        Survey whose filter order indexes the filter axis.
+
+    Returns
+    -------
+    dict
+        'mean_completion_{filt}': sum_f counts_fb / sum_f targets_fb over in-plan fields, uncapped; 0 for a filter
+        with no in-plan field.
+    """
+    in_plan = targets > 0
+    total = np.where(in_plan, targets, 0).sum(axis=0)   # [n_filters]
+    visits = np.where(in_plan, counts, 0).sum(axis=0)   # [n_filters]
+    mean_visits = np.where(total > 0, visits / np.where(total > 0, total, 1), 0.0)
+    return {f"mean_completion_{filt}": float(mean_visits[fidx]) for fidx, filt in enumerate(survey.filters)}
+
+
+# Raw ranges of the global features with constant normalization stats.
+GLOBAL_FEATURE_RANGES = {
+    'mean_completion': (0.0, 1.0),
+    'mean_depth_completion': (0.0, 1.0),
+    't_window_left': (0.0, 14.0),      # hours
+    'fwhm_age': (0.0, 120.0),          # minutes
+    'sky_residual': (-1.0, 1.0),       # mag
+    'sky_residual_age': (0.0, 120.0),  # minutes
+    'cloud': (0.0, 1.0),               # mag
+    'cloud_age': (0.0, 120.0),         # minutes
+}
+
+
+def global_norm_stats(feature_names: list[str]) -> dict:
+    """Constant z-score stats {name: {'mean', 'std'}} mapping each range in GLOBAL_FEATURE_RANGES to [-1, 1].
+
+    Parameters
+    ----------
+    feature_names : list of str
+        Expanded global feature names; each must have its base name in GLOBAL_FEATURE_RANGES.
+
+    Returns
+    -------
+    dict
+        Stats in the form StateNormalizer.transform expects for z-scored features.
+    """
+    stats = {}
+    for name in feature_names:
+        base = max((b for b in GLOBAL_FEATURE_RANGES if name == b or name.startswith(f"{b}_")), key=len)
+        lo, hi = GLOBAL_FEATURE_RANGES[base]
+        stats[name] = {'mean': (lo + hi) / 2, 'std': (hi - lo) / 2}
+    return stats
+
+
 # Registry of per-filter / tracker-derived global feature families.
 # To add a new family:
 #   1. Write `compute_global_<thing>_features(...)` above.
@@ -276,6 +337,22 @@ _GLOBAL_TRACKER_FAMILIES = [
             target_counts=ctx["tracker"].target_counts,
             survey=ctx.get("survey", DES),
         ),
+    },
+    {
+        "prefix": "mean_completion",
+        "needs_tracker_2d": True,
+        "fn": lambda ctx: compute_global_mean_completion_features(
+            counts=ctx["tracker"].raw_counts, targets=ctx["tracker"].target_counts,
+            survey=ctx.get("survey", DES),
+        ),
+    },
+    {
+        "prefix": "mean_depth_completion",
+        "needs_tracker_2d": True,
+        "fn": lambda ctx: {
+            f"mean_depth_completion_{filt}": float(m)
+            for filt, m in zip(ctx.get("survey", DES).filters, ctx["tracker"].depth_mean_completion_per_filter())
+        },
     },
 ]
 

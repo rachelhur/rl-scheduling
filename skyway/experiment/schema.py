@@ -95,6 +95,22 @@ class SeeingConfig(BaseModel):
     wavelength_exponent: float = 0.34 # BLANCO seeing_wavelength_exponent
 
 
+class ConditionForecastersConfig(BaseModel):
+    """
+    Forecaster of each condition quantity in the observation.
+
+    Parameters
+    ----------
+    seeing, sky, cloud : ConditionForecasterName
+        Keys in data.features.condition_features.CONDITION_FORECASTERS of the forecasters of seeing, each band's
+        sky residual, and cloud.
+    """
+
+    seeing: ConditionForecasterName = ConditionForecasterName.NOMINAL
+    sky: ConditionForecasterName = ConditionForecasterName.NOMINAL
+    cloud: ConditionForecasterName = ConditionForecasterName.NOMINAL
+
+
 class BaseDataConfig(BaseModel):
     name: str = 'des-data-v0'
     path: str = Field(default_factory=lambda: str(workspace().des_fits))
@@ -113,6 +129,9 @@ class BaseDataConfig(BaseModel):
 
     # Seeing predictor configuration
     seeing: SeeingConfig = Field(default_factory=SeeingConfig)
+
+    # Condition-feature forecasters; None leaves the condition features out
+    condition_forecasters: Optional[ConditionForecastersConfig] = None
 
     # Configurations calculated after data processing (required for model instantiation)
     state_dim: Optional[int] = None

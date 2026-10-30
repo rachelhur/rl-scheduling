@@ -40,6 +40,22 @@ class NormStats:
             'rel_stats_dict': self.rel_norm.get(group) or {},
         }
 
+    def with_global_stats(self, stats: dict) -> NormStats:
+        """Copy with z-score stats added to (or replacing those of) the global features.
+
+        Parameters
+        ----------
+        stats : dict
+            {name: {'mean': float, 'std': float}} per global feature.
+
+        Returns
+        -------
+        NormStats
+            The normalization parameters with the added global stats.
+        """
+        z_score = {**self.z_score, 'global_features': {**(self.z_score.get('global_features') or {}), **stats}}
+        return NormStats(z_score=z_score, rel_norm=self.rel_norm, reward=self.reward)
+
     def to_dict(self) -> dict:
         """Plain-dict form stored in checkpoints.
 

@@ -12,6 +12,7 @@ import pandas as pd
 
 from skyway.configs.constants import ZENITH_EL, ZENITH_FIELD_ID, ZENITH_FILTER_IDX
 from skyway.configs.enums import RewardTerm
+from skyway.data.features.condition_features import build_condition_forecasters
 from skyway.data.features.glob_features import get_night_boundaries
 from skyway.data.lookup_tables import LookupTables
 from skyway.data.norm_stats import NormStats
@@ -125,7 +126,12 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         self._idled = False
         self._step_reward_terms: dict[str, float] = {}
 
-        if "fwhm" in self.global_feature_names:
+        if cfg.data.condition_forecasters is not None:
+            sc = self._program.site_conditions
+            self._condition_forecasters = build_condition_forecasters(
+                cfg.data.condition_forecasters,
+                nominal=dict(seeing=self._nominal_fwhm(), sky=sc.nominal_sky, cloud=sc.nominal_cloud))
+        elif "fwhm" in self.global_feature_names:
             self._seeing_model = self._nominal_seeing_model()
         self._validate_feature_config()
 
@@ -181,17 +187,20 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         return dict(ff=self._x_field * self.nfilters + self._x_filter,
                     depth=np.where(accepted, teff * self._x_exptime, 0.0), ot=ot)
 
+    def _nominal_fwhm(self) -> float:
+        """Delivered i-band zenith FWHM of the nominal seeing (arcsec)."""
+        meta = self._timeline.metadata
+        fwhm = convert_seeing(self._program.site_conditions.nominal_seeing, to_band="i", to_el=ZENITH_EL,
+                              to_instrument=meta["instrument_fwhm"], from_band="i", from_el=ZENITH_EL,
+                              from_instrument=0.0, wavelength_exponent=meta["wavelength_exponent"])
+        return float(fwhm) / units.arcsec
+
     def _nominal_seeing_model(self) -> ConstantSeeingModel:
         """Seeing model of the `fwhm` feature: the truth's delivered i-band zenith FWHM, held constant."""
-        sc = self._program.site_conditions
-        if sc.seeing_source != "nominal":
+        if self._program.site_conditions.seeing_source != "nominal":
             raise ValueError("SimBlancoEnv serves the 'fwhm' feature only under nominal seeing truth.")
-        meta = self._timeline.metadata
-        fwhm = convert_seeing(sc.nominal_seeing, to_band="i", to_el=ZENITH_EL, to_instrument=meta["instrument_fwhm"],
-                              from_band="i", from_el=ZENITH_EL, from_instrument=0.0,
-                              wavelength_exponent=meta["wavelength_exponent"])
-        return ConstantSeeingModel(zenith_seeing=float(fwhm) / units.arcsec, ref_band="i",
-                                   wavelength_exponent=meta["wavelength_exponent"])
+        return ConstantSeeingModel(zenith_seeing=self._nominal_fwhm(), ref_band="i",
+                                   wavelength_exponent=self._timeline.metadata["wavelength_exponent"])
 
     def _conditions(self, night: str) -> NightConditions:
         """Site conditions of a DES night, built once."""

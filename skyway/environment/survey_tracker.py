@@ -409,6 +409,17 @@ class SurveyProgressTracker:
         var = np.maximum(self._sum_txx / safe_w - (self._sum_tx / safe_w) ** 2, 0.0)   # [n_filters], at least 0
         return -np.where(in_plan, var, 0.0)
 
+    def depth_mean_completion_per_filter(self) -> np.ndarray:
+        """Target-weighted mean depth completion per filter, m_b = sum_f T_fb * x_fb / W_b, from running sums.
+
+        Returns
+        -------
+        np.ndarray
+            m_b in [0, 1], shape (n_filters,); 0 for a filter with W_b = 0.
+        """
+        w = self._filter_target_depth
+        return np.where(w > 0, self._sum_tx / np.where(w > 0, w, 1.0), 0.0)
+
     def dispersion_index(self) -> tuple[np.ndarray, np.ndarray]:
         """Per-filter dispersion of completion, D_b = Var_b(x) / m_b, and its random-visit baseline.
 

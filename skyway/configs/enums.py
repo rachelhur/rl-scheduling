@@ -123,6 +123,10 @@ class SkyInterpolator(str, Enum):
     """Interpolators of each band's sky residual (data.site_conditions.SKY_INTERPOLATORS)."""
     PER_BAND = "per_band"
 
+class ConditionForecasterName(str, Enum):
+    """Forecasters of a condition quantity in the observation (data.features.condition_features.CONDITION_FORECASTERS)."""
+    NOMINAL = "nominal"
+
 class SurveyDefinitionName(str, Enum):
     """Survey-definition sources of an online program (survey.definitions.SURVEY_DEFINITION_SOURCES)."""
     DES_NOMINAL = "des_nominal"

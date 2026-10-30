@@ -37,6 +37,7 @@ from skyway.data.features.bin_features import (
     validate_history_bin_features,
 )
 from skyway.data.features.candidate_features import compute_candidate_ephemeris_features
+from skyway.data.features.condition_features import compute_condition_features
 from skyway.data.features.glob_features import (
     # Shared per-timestep helpers -- single source of truth for global features.
     compute_global_time_only_features,
@@ -107,8 +108,21 @@ def _feature_requirements(filters) -> dict[str, list[tuple[str, str]]]:
     dict
         Feature name -> list of (kind, target) requirements.
     """
+    condition = [("attr", "_condition_forecasters")]
     return {
-        "fwhm": [("attr", "_seeing_model")],
+        "fwhm": [("attr", "_fwhm_source")],
+        "fwhm_age": condition,
+        "cloud": condition,
+        "cloud_age": condition,
+        **{f"{name}_{f}": condition for name in ("sky_residual", "sky_residual_age") for f in filters},
+        **{
+            f"{name}_{f}": [
+                ("attr", "_survey_progress_tracker"),
+                ("flag", "do_filt"),
+            ]
+            for name in ("mean_completion", "mean_depth_completion")
+            for f in filters
+        },
         "t_survey": [("hook", "_get_t_survey")],
         # Works in both 1D and 2D tracker modes - only attr check.
         "global_mean_tiling": [("attr", "_survey_progress_tracker")],
@@ -251,6 +265,9 @@ class BaseBlancoEnv(gym.Env, ABC):
         # (constant for the forward sim, predictive for live/historic). None
         # until set, so `_get_fwhm` is a no-op for envs that don't use it.
         self._seeing_model: SeeingModel | None = None
+        # Condition-feature forecasters by quantity (data.features.condition_features); None leaves the condition
+        # features out and `fwhm` to the seeing model.
+        self._condition_forecasters: dict | None = None
 
         # Survey definition: field arrays, field grid, tracker, last-visit times
         self.set_survey_definition(lookups)
@@ -433,6 +450,11 @@ class BaseBlancoEnv(gym.Env, ABC):
         if self._seeing_model is None:
             return None
         return self._seeing_model.fwhm(timestamp=timestamp)
+
+    @property
+    def _fwhm_source(self) -> dict | SeeingModel | None:
+        """Source of the `fwhm` feature: the condition forecasters, else the seeing model; None without either."""
+        return self._condition_forecasters if self._condition_forecasters is not None else self._seeing_model
 
     def _get_raw_survey_progress(self) -> Optional[np.ndarray]:
         """Per-filter survey-wide visit counts (mutable), or None."""
@@ -853,9 +875,13 @@ class BaseBlancoEnv(gym.Env, ABC):
         # 5. Hook-derived features -- only populated if their source is available.
         #    el/filter_idx are passed so forward-sim envs can rescale a
         #    reference seeing to the pointing being evaluated.
-        fwhm = self._get_fwhm(timestamp, el=new_features['el'], filter_idx=self._filter_idx)
-        if fwhm is not None:
-            new_features['fwhm'] = fwhm
+        #    Condition forecasters, when set, give fwhm and the other condition features.
+        if self._condition_forecasters is not None:
+            new_features.update(compute_condition_features(self._condition_forecasters, timestamp, self._survey))
+        else:
+            fwhm = self._get_fwhm(timestamp, el=new_features['el'], filter_idx=self._filter_idx)
+            if fwhm is not None:
+                new_features['fwhm'] = fwhm
         t_survey = self._get_t_survey()
         if t_survey is not None:
             new_features["t_survey"] = t_survey
@@ -925,6 +951,10 @@ class BaseBlancoEnv(gym.Env, ABC):
             sunset_timestamp=self._sunset_ts,
             sunrise_timestamp=self._sunrise_ts,
         )
+        # Hours left in the observing window, which ends at the night's end or sunrise.
+        if 't_window_left' in self.global_feature_names:
+            window_end = min(self._night_end_ts, self._sunrise_ts)
+            new_features['t_window_left'] = max(window_end - timestamp, 0.0) / 3600.0
         # 8. Cyclical norms via the shared helper.
         if self.global_normalizer.do_cyclical_norm:
             apply_cyclical_features(

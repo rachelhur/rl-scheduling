@@ -6,14 +6,16 @@ import pandas as pd
 import pytest
 
 from skyway.configs.constants import ZENITH_EL
-from skyway.configs.paths import PACKAGED_MODELS_DIR
-from skyway.data.features.glob_features import get_night_boundaries
+from skyway.configs.paths import PACKAGED_MODELS_DIR, config_template
+from skyway.data.features.glob_features import get_night_boundaries, global_norm_stats
+from skyway.data.features.normalizations import build_normalizer_kwargs, setup_feature_names
 from skyway.data.lookup_tables import LookupTables
+from skyway.data.norm_stats import NormStats
 from skyway.data.site_conditions import SiteConditionsTimeline
 from skyway.data_quality.sky_transmission import extinction_coefficient
 from skyway.environment.sim_env import IDLE_STEP, SimBlancoEnv
 from skyway.ephemerides import ephemerides
-from skyway.experiment.schema import ActionConstraints, ExperimentConfig, OnlineProgramConfig
+from skyway.experiment.schema import ActionConstraints, ExperimentConfig, OnlineProgramConfig, load_and_validate
 from skyway.math import units
 from skyway.rl.agent_factory import AgentFactory
 from skyway.survey.definitions import DES_NOMINAL_EXPTIME, DES_NOMINAL_VISITS
@@ -491,3 +493,107 @@ def test_the_expert_replay_steps_every_des_exposure_and_pays_its_capped_depth(mo
                                                          r.timestamp + r.exptime / 2) * r.exptime
     W = 50 * TARGET_DEPTH.sum()
     assert steps["capped_depth"].sum() == pytest.approx(np.minimum(depth, TARGET_DEPTH).sum() / W, rel=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# S1 observation
+# ---------------------------------------------------------------------------
+
+S1_NEW_FEATURES = ["mean_completion", "mean_depth_completion", "t_window_left", "fwhm_age", "sky_residual",
+                   "sky_residual_age", "cloud", "cloud_age"]
+
+
+def _s1_model(model):
+    """The packaged cql_field config with the S1 template's global features and forecasters, its NormStats, and
+    the expanded names of the new features."""
+    cfg, norm_stats = model
+    template = load_and_validate(config_template("online_s1"))
+    data = cfg.data.model_copy(update=dict(global_features=template.data.global_features,
+                                           condition_forecasters=template.data.condition_forecasters))
+    norm_kwargs = build_normalizer_kwargs(data.norm, survey=DES)
+    names, _ = setup_feature_names(data.global_features, [], norm_kwargs["cyclical_feature_names"],
+                                   norm_kwargs["do_cyclical_norm"], do_filt=True, survey=DES)
+    data = data.model_copy(update=dict(state_dim=len(names)))
+    new = [n for n in names if any(n == f or n.startswith(f"{f}_") for f in S1_NEW_FEATURES)]
+    return cfg.model_copy(update={"data": data}), norm_stats, new
+
+
+@pytest.fixture(scope="module")
+def s1_env(model):
+    """SimBlancoEnv with the S1 observation; identity stats for the new features, so their observed values are
+    their raw values."""
+    cfg, norm_stats, new = _s1_model(model)
+    return _env((cfg, norm_stats.with_global_stats({n: {"mean": 0.0, "std": 1.0} for n in new})))
+
+
+def _feature(env, obs, name) -> float:
+    return float(obs["global_state"][env.global_feature_names.index(name)])
+
+
+def test_the_s1_observation_drops_t_night_and_has_every_new_feature(s1_env):
+    names = s1_env.global_feature_names
+    assert "t_night" not in names
+    for b in DES.filters:
+        for f in ("mean_completion", "mean_depth_completion", "sky_residual", "sky_residual_age"):
+            assert f"{f}_{b}" in names
+    assert {"t_window_left", "fwhm", "fwhm_age", "cloud", "cloud_age"} <= set(names)
+
+
+def test_mean_completion_per_band_is_des_target_weighted_mean_completion_at_the_switch(s1_env):
+    schedule = _schedule(_fields(50)).sort_values("timestamp")
+    night = schedule[schedule["night"] == pd.Timestamp("2014-11-06")]
+    switch = night.iloc[12].timestamp + night.iloc[12].exptime + 1.0
+    obs, _ = s1_env.reset(options=dict(start_night="2014-11-06", switch_ts=switch))
+
+    before = schedule[schedule["timestamp"] < switch]
+    depth = np.zeros((50, len(DES.filters)))
+    for r in before.itertuples():
+        depth[r.field_id, r.filter_idx] += _nominal_teff(s1_env, r.field_id, r.filter_idx,
+                                                         r.timestamp + r.exptime / 2) * r.exptime
+    for k, b in enumerate(DES.filters):
+        visits = int((before["filter_idx"] == k).sum())
+        assert _feature(s1_env, obs, f"mean_completion_{b}") == pytest.approx(visits / (50 * DES_NOMINAL_VISITS))
+        capped = np.minimum(depth[:, k], TARGET_DEPTH[k]).sum()
+        assert _feature(s1_env, obs, f"mean_depth_completion_{b}") == pytest.approx(
+            capped / (50 * TARGET_DEPTH[k]), rel=1e-6)
+        assert 0 < _feature(s1_env, obs, f"mean_depth_completion_{b}") < _feature(s1_env, obs, f"mean_completion_{b}")
+
+
+def test_time_left_in_window_counts_hours_to_des_window_end(s1_env):
+    schedule = _schedule(_fields(50))
+    night = schedule[schedule["night"] == pd.Timestamp("2014-11-06")]
+    end = _window_start(date(2014, 11, 6)) + (N_EXPOSURES - 1) * CADENCE + night["exptime"].iloc[-1]
+    switch = _window_start(date(2014, 11, 6)) + 3000.0
+    obs, info = s1_env.reset(options=dict(start_night="2014-11-06", switch_ts=switch))
+    assert _feature(s1_env, obs, "t_window_left") == pytest.approx((end - info["timestamp"]) / 3600.0, rel=1e-6)
+
+
+def test_nominal_forecasters_fill_the_condition_features_with_nominal_values_and_age_0(model, s1_env):
+    obs, info = s1_env.reset(seed=3)
+    _, _, _, _, info = s1_env.step(_command(s1_env, info))
+    obs, *_ = s1_env.step(_command(s1_env, info))
+    # 0.9" zenith i-band atmospheric seeing plus the 0.45" instrument term in quadrature; fwhm is log z-scored
+    stats = model[1].z_score["global_features"]["fwhm"]
+    expected = (np.log(np.hypot(0.9, 0.45)) - stats["mean"]) / stats["std"]
+    assert _feature(s1_env, obs, "fwhm") == pytest.approx(expected, rel=1e-5)
+    assert _feature(s1_env, obs, "cloud") == 0.0
+    for name in ["fwhm_age", "cloud_age"] + [f"sky_residual{a}_{b}" for a in ("", "_age") for b in DES.filters]:
+        assert _feature(s1_env, obs, name) == 0.0
+
+
+def test_every_s1_observation_over_a_full_episode_lies_in_the_observation_space(s1_env):
+    obs, info = s1_env.reset(options=dict(start_night="2014-11-07", n_nights=2))
+    assert s1_env.observation_space.contains(obs)
+    out = _run(s1_env, info)
+    assert out[-1][2]   # truncated
+    assert all(s1_env.observation_space.contains(o) for o, *_ in out)
+
+
+def test_constant_ranges_keep_every_new_feature_within_unit_scale_over_an_episode(model):
+    cfg, norm_stats, new = _s1_model(model)
+    env = _env((cfg, norm_stats.with_global_stats(global_norm_stats(new))))
+    obs, info = env.reset(options=dict(start_night="2014-11-07", n_nights=2))
+    observations = [obs] + [o for o, *_ in _run(env, info)]
+    idx = [env.global_feature_names.index(n) for n in new]
+    values = np.array([o["global_state"][idx] for o in observations])   # [n_steps, n_new]
+    assert np.all(np.abs(values) <= 1.0)
