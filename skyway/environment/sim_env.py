@@ -1,6 +1,8 @@
 """Online-RL simulation environment: one sampled multi-night episode per reset on DES's observing windows."""
 from __future__ import annotations
 
+import logging
+
 from datetime import date
 from typing import NamedTuple, Optional
 
@@ -27,6 +29,8 @@ from skyway.math import units
 from skyway.survey.definitions import SURVEY_DEFINITION_SOURCES, EpisodeContext, SurveyDefinition
 from skyway.survey.profiles import DES, SurveyProfile
 from skyway.telescope.base import TelescopeProfile
+
+logger = logging.getLogger(__name__)
 
 # Clock step while no action is valid (s)
 IDLE_STEP = 300.0
@@ -128,6 +132,11 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
     # -----------------------------------------------------------------------
     # Construction helpers
     # -----------------------------------------------------------------------
+
+    @property
+    def survey_definition(self) -> SurveyDefinition:
+        """The current episode's survey definition."""
+        return self._definition
 
     def _lookups_for(self, definition: SurveyDefinition) -> LookupTables:
         """Lookup tables of a survey definition, in radians."""
@@ -299,7 +308,8 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         """Take the exposure, then move the clock forward while no action is valid."""
         self._idled = False
         super()._advance_after_action(action)
-        self._idle_until_valid()
+        if not self._replay_mode:
+            self._idle_until_valid()
 
     def _idle_until_valid(self) -> None:
         """Advance the clock by IDLE_STEP, jumping skipped gaps and rolling nights, until an action is valid or the
@@ -319,8 +329,8 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         return self._ts if self._idled else super()._state_timestamp()
 
     def _skip_downtime(self, ts: float) -> float:
-        """Jump to the end of the timeline's skipped gap holding ts."""
-        return self._skip(self._episode_nights[self._night_idx], ts)
+        """Jump to the end of the timeline's skipped gap holding ts; no jump in replay mode."""
+        return ts if self._replay_mode else self._skip(self._episode_nights[self._night_idx], ts)
 
     def _record_visit(self, field_id: int, filter_idx: int = None) -> None:
         """Count the visit and accrue the exposure's depth under the stage's truth."""
@@ -427,3 +437,56 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         info["dt"] = self._window_time(self._ts) - window_time_before
         info["reward_terms"] = dict(self._step_reward_terms)
         return obs, reward, terminated, truncated, info
+
+    def replay_expert_schedule(self) -> pd.DataFrame:
+        """Step DES's whole expert schedule in calendar order, each exposure starting at its archived time.
+
+        Runs one pinned episode over every DES night, with the action mask, idling, and gap jumps off. Nights roll
+        forward only: an exposure of a night the env has already left (one that ends after the env's sunrise rolls
+        it) is stepped on the env's night, and their number is logged. Window time between one exposure's end and
+        the next aligned step's start (DES's idle time; negative where DES started sooner than the modelled dead
+        time), and after the last exposure, is added to the previous step's running uniformity at that step's U
+        after its exposure.
+
+        Returns
+        -------
+        pd.DataFrame
+            One row per expert exposure: `night`, `timestamp` (exposure start, Unix s), `field_id`, `filter_idx`,
+            `exptime` (DES's, s), `dead_time` (modelled, s), each configured term's unweighted value, and
+            `uniformity_<band>` (U's per-band terms after the exposure).
+        """
+        first = self._nights[self._des_nights[0]]
+        self.reset(options=dict(start_night=self._des_nights[0], n_nights=len(self._des_nights),
+                                switch_ts=first.window_start))
+        tracker = self._survey_progress_tracker
+        fold = RewardTerm.RUNNING_UNIFORMITY.value if self._uses_reward_term(RewardTerm.RUNNING_UNIFORMITY) else None
+        planned_time = self._definition.planned_observing_time
+        rows = []
+        n_off_night = 0
+        self._replay_mode = True
+        try:
+            for night, t, field_id, filter_idx, exptime in zip(self._x_night, self._x_t, self._x_field,
+                                                                self._x_filter, self._x_exptime):
+                window_time_end, uniformity_end = self._window_time(self._ts), tracker.depth_uniformity()
+                while self._episode_nights[self._night_idx] < night:
+                    self._start_new_night()
+                n_off_night += self._episode_nights[self._night_idx] != night
+                self.align_exposure_start(t, int(field_id), int(filter_idx))
+                if rows and fold:
+                    rows[-1][fold] += uniformity_end * (self._window_time(self._ts) - window_time_end) / planned_time
+                command = {"pointing": np.array([self._ra_arr[field_id], self._dec_arr[field_id]]),
+                           "filter": int(filter_idx), "wait": 0}
+                _, _, _, _, info = self.step(command)
+                per_band = tracker.depth_uniformity_per_filter()
+                rows.append(dict(night=str(night), timestamp=float(t), field_id=int(field_id),
+                                 filter_idx=int(filter_idx), exptime=float(exptime),
+                                 dead_time=info["step_record"]["dead_time"], **info["reward_terms"],
+                                 **{f"uniformity_{self.idx2filter[k]}": float(u) for k, u in enumerate(per_band)}))
+        finally:
+            self._replay_mode = False
+        if n_off_night:
+            logger.warning(f"{n_off_night} expert exposures were stepped after the env rolled past their night.")
+        if rows and fold:
+            rows[-1][fold] += tracker.depth_uniformity() * (
+                self._window_time_total - self._window_time(self._ts)) / planned_time
+        return pd.DataFrame(rows)

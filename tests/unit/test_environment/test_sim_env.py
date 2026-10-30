@@ -470,3 +470,24 @@ def test_capped_depth_pays_depth_up_to_target_and_nothing_past_it(model):
     assert rewards[-1] * W == pytest.approx(target - depths[-2], rel=1e-9)
     assert depths[-1] - depths[-2] > target - depths[-2] > 0   # the last exposure went past target
     assert info["reward_terms"] == {"capped_depth": rewards[-1]}
+
+
+# ---------------------------------------------------------------------------
+# Expert replay (weight calibration)
+# ---------------------------------------------------------------------------
+
+def test_the_expert_replay_steps_every_des_exposure_and_pays_its_capped_depth(model):
+    env = _env(model, reward=dict(terms=REWARD_WEIGHTS, norm=None, params={"slew": {"decay_time": 30.0}}))
+    schedule = _schedule(_fields(50)).sort_values("timestamp", kind="stable").reset_index(drop=True)
+    steps = env.replay_expert_schedule()
+
+    np.testing.assert_array_equal(steps["timestamp"].to_numpy(), schedule["timestamp"].to_numpy())
+    np.testing.assert_array_equal(steps["field_id"].to_numpy(), schedule["field_id"].to_numpy())
+    np.testing.assert_array_equal(steps["filter_idx"].to_numpy(), schedule["filter_idx"].to_numpy())
+
+    depth = np.zeros((50, len(DES.filters)))
+    for r in schedule.itertuples():
+        depth[r.field_id, r.filter_idx] += _nominal_teff(env, r.field_id, r.filter_idx,
+                                                         r.timestamp + r.exptime / 2) * r.exptime
+    W = 50 * TARGET_DEPTH.sum()
+    assert steps["capped_depth"].sum() == pytest.approx(np.minimum(depth, TARGET_DEPTH).sum() / W, rel=1e-9)

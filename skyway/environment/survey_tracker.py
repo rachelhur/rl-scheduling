@@ -46,7 +46,8 @@ class SurveyProgressTracker:
       * `target_counts` -- read-only view of the target counts
       * `depth` -- read-only view of the depth per field-filter
       * `get_depth_incomplete_mask()` / `check_depth_completion()` -- depth against target depth
-      * `depth_uniformity()` -- U, minus the target-weighted variance of completion per filter, O(1)"""
+      * `depth_uniformity()` -- U, minus the target-weighted variance of completion per filter, O(1)
+      * `depth_uniformity_per_filter()` -- U's per-filter terms"""
  
     def __init__(
         self,
@@ -392,11 +393,21 @@ class SurveyProgressTracker:
         float
             U, at most 0; 0 for an even survey.
         """
+        return float(self.depth_uniformity_per_filter().sum())
+
+    def depth_uniformity_per_filter(self) -> np.ndarray:
+        """Per-filter terms of U, U_b = -sum_f T_fb * (x_fb - m_b)^2 / W_b, from running sums.
+
+        Returns
+        -------
+        np.ndarray
+            U_b, each at most 0, shape (n_filters,); 0 for a filter with W_b = 0.
+        """
         w = self._filter_target_depth
         in_plan = w > 0
         safe_w = np.where(in_plan, w, 1.0)
         var = np.maximum(self._sum_txx / safe_w - (self._sum_tx / safe_w) ** 2, 0.0)   # [n_filters], at least 0
-        return -float(np.where(in_plan, var, 0.0).sum())
+        return -np.where(in_plan, var, 0.0)
 
     def dispersion_index(self) -> tuple[np.ndarray, np.ndarray]:
         """Per-filter dispersion of completion, D_b = Var_b(x) / m_b, and its random-visit baseline.

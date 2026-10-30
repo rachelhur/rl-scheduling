@@ -314,6 +314,16 @@ class RunPaths:
     def val_metrics(self) -> Path:
         return self.metrics / "val_metrics.pkl"
 
+    @property
+    def reward_calibration_steps(self) -> Path:
+        """Per-step reward terms of the online reward's calibration replay of DES's schedule."""
+        return self.metrics / "reward_calibration_steps.parquet"
+
+    @property
+    def reward_calibration_weights(self) -> Path:
+        """Online reward weights w_U and w_slew from the calibration replay, with the sums they balance."""
+        return self.metrics / "reward_calibration_weights.json"
+
     def dataset_cache(self, split: str = "val") -> Path:
         """Cached normalized dataset for one split: checkpoints/<split>_dataset_cache.pt."""
         return self.checkpoints / f"{split}_dataset_cache.pt"
