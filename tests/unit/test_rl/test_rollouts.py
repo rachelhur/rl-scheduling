@@ -14,12 +14,12 @@ N_ACTIONS = 6
 
 
 def _transition(i: int) -> dict:
-    """A transition whose every field encodes i."""
+    """A transition whose every field encodes i; its next state is transition i + 1's state."""
     return dict(state=np.full(3, i, dtype=np.float32), candidate_state=np.full((2, 4), i, dtype=np.float32),
-                action=i % N_ACTIONS, reward=float(i), next_state=np.full(3, i + 0.5, dtype=np.float32),
-                next_candidate_state=np.full((2, 4), i + 0.5, dtype=np.float32), terminated=i % 2 == 0,
+                action=i % N_ACTIONS, reward=float(i), next_state=np.full(3, i + 1, dtype=np.float32),
+                next_candidate_state=np.full((2, 4), i + 1, dtype=np.float32), terminated=i % 2 == 0,
                 truncated=i % 3 == 0, dt=10.0 * i, action_mask=np.arange(N_ACTIONS) <= i % N_ACTIONS,
-                next_action_mask=np.ones(N_ACTIONS, dtype=bool))
+                next_action_mask=np.arange(N_ACTIONS) <= (i + 1) % N_ACTIONS)
 
 
 def test_the_buffer_keeps_the_latest_transitions_up_to_capacity():
@@ -40,14 +40,64 @@ def test_sampled_batches_are_in_the_ddqn_tuple_order_with_aligned_fields():
     i = reward.astype(int)
     np.testing.assert_array_equal(state[:, 0], i)
     np.testing.assert_array_equal(action, i % N_ACTIONS)
-    np.testing.assert_array_equal(next_state[:, 0], i + 0.5)
+    np.testing.assert_array_equal(next_state[:, 0], i + 1)
     np.testing.assert_array_equal(terminated, i % 2 == 0)
     np.testing.assert_array_equal(mask, np.arange(N_ACTIONS)[None, :] <= (i % N_ACTIONS)[:, None])
-    assert next_mask.all()
+    np.testing.assert_array_equal(next_mask, np.arange(N_ACTIONS)[None, :] <= ((i + 1) % N_ACTIONS)[:, None])
     np.testing.assert_array_equal(cand[:, 0, 0], i)
-    np.testing.assert_array_equal(next_cand[:, 0, 0], i + 0.5)
+    np.testing.assert_array_equal(next_cand[:, 0, 0], i + 1)
     assert (slew == 0).all()
     np.testing.assert_array_equal(dt, 10.0 * i)
+
+
+def _interleaved_episodes(n_workers: int, n_transitions: int, seed: int) -> list[tuple[int, dict]]:
+    """(worker, transition) pairs, round-robin over workers, each worker's s equal to its previous s' within an
+    episode; every observation encodes a unique id."""
+    rng = np.random.default_rng(seed)
+    next_id = iter(range(1, 10 ** 6))
+
+    def obs(k: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        return (np.full(3, k, dtype=np.float32), np.full((2, 4), -k, dtype=np.float32),
+                np.arange(N_ACTIONS) <= k % N_ACTIONS)
+
+    current = [next(next_id) for _ in range(n_workers)]
+    stream = []
+    for j in range(n_transitions):
+        w = j % n_workers
+        s, nxt = current[w], next(next_id)
+        done = rng.random() < 0.05
+        (state, cand, mask), (next_state, next_cand, next_mask) = obs(s), obs(nxt)
+        stream.append((w, dict(state=state, candidate_state=cand, action=j % N_ACTIONS, reward=float(j),
+                               next_state=next_state, next_candidate_state=next_cand, terminated=done,
+                               truncated=False, dt=float(nxt), action_mask=mask, next_action_mask=next_mask)))
+        current[w] = next(next_id) if done else nxt
+    return stream
+
+
+def test_interleaved_workers_keep_the_latest_transitions_exactly_and_store_each_state_once():
+    capacity = 100
+    stream = _interleaved_episodes(n_workers=3, n_transitions=403, seed=1)
+    buffer = ReplayBuffer(capacity=capacity, seed=0)
+    for w, t in stream:
+        buffer.add(worker=w, **t)
+    assert len(buffer) == capacity
+
+    latest = {t["reward"]: t for _, t in stream[-capacity:]}
+    (state, action, reward, next_state, terminated, mask, next_mask, cand, next_cand, _,
+     dt) = (x.numpy() for x in buffer.sample(2000))
+    assert set(reward) == set(latest)
+    for k in range(len(reward)):
+        t = latest[reward[k]]
+        np.testing.assert_array_equal(state[k], t["state"])
+        np.testing.assert_array_equal(cand[k], t["candidate_state"])
+        np.testing.assert_array_equal(mask[k], t["action_mask"])
+        np.testing.assert_array_equal(next_state[k], t["next_state"])
+        np.testing.assert_array_equal(next_cand[k], t["next_candidate_state"])
+        np.testing.assert_array_equal(next_mask[k], t["next_action_mask"])
+        assert (action[k], terminated[k], dt[k]) == (t["action"], t["terminated"], t["dt"])
+
+    obs_bytes = 3 * 4 + 2 * 4 * 4 + N_ACTIONS
+    assert buffer.nbytes < 0.6 * 2 * capacity * obs_bytes + capacity * 64
 
 
 # ---------------------------------------------------------------------------

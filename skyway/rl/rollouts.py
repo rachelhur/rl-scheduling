@@ -15,8 +15,11 @@ class ReplayBuffer:
     Fixed-capacity in-memory buffer of transitions (s, a, r, s', dt, terminated, truncated), oldest overwritten
     first.
 
-    Each transition stores its state and next state in full, with the action masks of both. Arrays are allocated
-    on the first `add`, from that transition's shapes.
+    Observations (state, candidate state, action mask) are stored once each in a ring of `capacity + capacity // 10
+    + 1` slots: a transition whose s equals its worker's previous s' points at that stored s' instead of storing s
+    again. A transition is dropped once either of its observations is overwritten, so the buffer keeps `capacity`
+    transitions while at most one in ten starts an episode. Arrays are allocated on the first `add`, from that
+    transition's shapes.
 
     Parameters
     ----------
@@ -26,38 +29,93 @@ class ReplayBuffer:
         Seed of the sampling generator.
     """
 
-    _FIELDS = ("state", "candidate_state", "action", "reward", "next_state", "next_candidate_state", "terminated",
-               "truncated", "dt", "action_mask", "next_action_mask")
+    _OBS_FIELDS = ("state", "candidate_state", "action_mask")
+    _FIELDS = ("action", "reward", "terminated", "truncated", "dt")
 
     def __init__(self, capacity: int, seed: int | None = None):
         self.capacity = int(capacity)
+        self.obs_capacity = self.capacity + self.capacity // 10 + 1
         self._rng = np.random.default_rng(seed)
+        self._obs: dict[str, np.ndarray] = {}
         self._arrays: dict[str, np.ndarray] = {}
+        self._obs_written = 0
+        self._idx = np.zeros((self.capacity, 2), dtype=np.int64)              # obs slots of s and s'
+        self._users = np.full((self.obs_capacity, 2), -1, dtype=np.int64)    # transitions using an obs as s, s'
+        self._alive = np.zeros(self.capacity, dtype=bool)
+        self._last_next: dict[int, tuple[int, int]] = {}                      # worker -> (slot, write count) of s'
         self._next = 0
+        self._filled = 0
         self._size = 0
 
     def __len__(self) -> int:
         return self._size
 
-    def add(self, **transition) -> None:
+    @property
+    def nbytes(self) -> int:
+        """Bytes held by the stored arrays."""
+        arrays = [*self._obs.values(), *self._arrays.values(), self._idx, self._users, self._alive]
+        return sum(a.nbytes for a in arrays)
+
+    def _kill(self, t: int) -> None:
+        """Drop transition slot t if it holds a transition."""
+        if t >= 0 and self._alive[t]:
+            self._alive[t] = False
+            self._size -= 1
+
+    def _write_obs(self, state: np.ndarray, candidate_state: np.ndarray, action_mask: np.ndarray) -> int:
+        """Store one observation in the next slot of the ring, dropping the transitions that used the slot, and
+        return the slot."""
+        slot = self._obs_written % self.obs_capacity
+        for col in (0, 1):
+            t = self._users[slot, col]
+            if t >= 0 and self._idx[t, col] == slot:
+                self._kill(t)
+        self._users[slot] = -1
+        for name, value in zip(self._OBS_FIELDS, (state, candidate_state, action_mask)):
+            self._obs[name][slot] = value
+        self._obs_written += 1
+        return slot
+
+    def add(self, worker: int = 0, **transition) -> None:
         """
         Store one transition, overwriting the oldest when full.
 
         Parameters
         ----------
+        worker : int
+            Env the transition came from; its s is stored only if it differs from that env's previous s'.
         **transition
-            One value per name in `_FIELDS`: state, candidate_state, action, reward, next_state,
-            next_candidate_state, terminated, truncated, dt (s), action_mask, next_action_mask.
+            state, candidate_state, action, reward, next_state, next_candidate_state, terminated, truncated, dt (s),
+            action_mask, next_action_mask.
         """
         if not self._arrays:
+            for name in self._OBS_FIELDS:
+                value = np.asarray(transition[name])
+                dtype = np.float32 if value.dtype.kind == "f" else value.dtype
+                self._obs[name] = np.zeros((self.obs_capacity, *value.shape), dtype=dtype)
             for name in self._FIELDS:
                 value = np.asarray(transition[name])
                 dtype = np.float32 if value.dtype.kind == "f" else value.dtype
                 self._arrays[name] = np.zeros((self.capacity, *value.shape), dtype=dtype)
+        t = self._next
+        self._kill(t)
+        s = (transition["state"], transition["candidate_state"], transition["action_mask"])
+        slot, written = self._last_next.get(worker, (-1, -self.obs_capacity))
+        # reuse the worker's last s' only if it is stored and is not the slot the s' write below overwrites
+        if written <= self._obs_written - self.obs_capacity or not all(
+                np.array_equal(self._obs[name][slot], value) for name, value in zip(self._OBS_FIELDS, s)):
+            slot = self._write_obs(*s)
+        next_slot = self._write_obs(transition["next_state"], transition["next_candidate_state"],
+                                    transition["next_action_mask"])
+        self._last_next[worker] = next_slot, self._obs_written - 1
+        self._idx[t] = slot, next_slot
+        self._users[slot, 0] = self._users[next_slot, 1] = t
         for name in self._FIELDS:
-            self._arrays[name][self._next] = transition[name]
-        self._next = (self._next + 1) % self.capacity
-        self._size = min(self._size + 1, self.capacity)
+            self._arrays[name][t] = transition[name]
+        self._alive[t] = True
+        self._size += 1
+        self._next = (t + 1) % self.capacity
+        self._filled = max(self._filled, self._next if self._next else self.capacity)
 
     def sample(self, batch_size: int) -> tuple[torch.Tensor, ...]:
         """
@@ -74,10 +132,17 @@ class ReplayBuffer:
             (state, action, reward, next_state, terminated, action_mask, next_action_mask, candidate_state,
             next_candidate_state, slew_distance, dt); slew_distance is zeros.
         """
-        idx = self._rng.integers(0, self._size, size=batch_size)
+        idx = self._rng.integers(0, self._filled, size=batch_size)
+        dead = ~self._alive[idx]
+        while dead.any():
+            idx[dead] = self._rng.integers(0, self._filled, size=int(dead.sum()))
+            dead = ~self._alive[idx]
+        s, s_next = self._idx[idx, 0], self._idx[idx, 1]
         a = {name: torch.from_numpy(arr[idx]) for name, arr in self._arrays.items()}
-        return (a["state"], a["action"], a["reward"], a["next_state"], a["terminated"], a["action_mask"],
-                a["next_action_mask"], a["candidate_state"], a["next_candidate_state"], torch.zeros(batch_size),
+        o = {name: torch.from_numpy(arr[s]) for name, arr in self._obs.items()}
+        o_next = {name: torch.from_numpy(arr[s_next]) for name, arr in self._obs.items()}
+        return (o["state"], a["action"], a["reward"], o_next["state"], a["terminated"], o["action_mask"],
+                o_next["action_mask"], o["candidate_state"], o_next["candidate_state"], torch.zeros(batch_size),
                 a["dt"])
 
 
@@ -203,8 +268,8 @@ class RolloutCollector:
             obs, reward, terminated, truncated, info = self.envs.step(actions)
             next_obs, next_mask = self._stack(obs), info["action_mask"].astype(bool)
             for i in np.flatnonzero(~self._resetting):
-                self.buffer.add(state=self._obs["global_state"][i], candidate_state=self._obs["candidate_state"][i],
-                                action=actions[i], reward=reward[i], next_state=next_obs["global_state"][i],
+                self.buffer.add(worker=i, state=self._obs["global_state"][i],
+                                candidate_state=self._obs["candidate_state"][i], action=actions[i], reward=reward[i], next_state=next_obs["global_state"][i],
                                 next_candidate_state=next_obs["candidate_state"][i], terminated=terminated[i],
                                 truncated=truncated[i], dt=info["dt"][i], action_mask=self._mask[i],
                                 next_action_mask=next_mask[i])
