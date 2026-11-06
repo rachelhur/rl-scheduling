@@ -600,6 +600,8 @@ class OnlineTrainConfig(BaseModel):
         Training budget in policy steps, summed over workers.
     eval_interval : int
         Policy steps between checkpoints, each saved with the training metrics so far.
+    log_interval : int
+        Policy steps between training-metric rows; every checkpoint adds one too.
     num_workers : int
         Parallel `SimBlancoEnv` workers; with one, the env runs in the training process.
     buffer_capacity : int
@@ -615,7 +617,8 @@ class OnlineTrainConfig(BaseModel):
     """
 
     total_env_steps: int = Field(default=2_000_000, gt=0)
-    eval_interval: int = Field(default=250_000, gt=0)
+    eval_interval: int = Field(default=100_000, gt=0)
+    log_interval: int = Field(default=25_000, gt=0)
     num_workers: int = Field(default=1, ge=1)
     buffer_capacity: int = Field(default=100_000, gt=0)
     learning_starts: int = Field(default=10_000, ge=0)

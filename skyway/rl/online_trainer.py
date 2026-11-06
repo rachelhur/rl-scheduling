@@ -150,13 +150,13 @@ class OnlineTrainer:
         Returns
         -------
         dict
-            Metrics per checkpoint: env_steps, updates, epsilon, buffer_size, steps_per_s, the
-            `episode_q_metrics` of the episodes finished since the last checkpoint, and the last update's algorithm
+            Metrics per log row (every `log_interval` policy steps and at every checkpoint): env_steps, updates, epsilon, buffer_size, buffer_bytes, steps_per_s, the
+            `episode_q_metrics` of the episodes finished since the last row, and the last update's algorithm
             metrics.
         """
         cfg = self.cfg
         env_steps = updates = 0
-        next_eval = cfg.eval_interval
+        next_eval, next_log = cfg.eval_interval, cfg.log_interval
         n_episodes = 0
         update_metrics: dict = {}
         t0 = time.time()
@@ -165,25 +165,31 @@ class OnlineTrainer:
             before = env_steps
             env_steps += self.collector.collect(cfg.steps_per_update, epsilon)
             at_eval = env_steps >= next_eval or env_steps >= cfg.total_env_steps
+            at_log = at_eval or env_steps >= next_log
             if len(self.buffer) >= cfg.learning_starts:
                 n_updates = env_steps // cfg.steps_per_update - before // cfg.steps_per_update
                 for k in range(n_updates):
                     metrics = self.algorithm.train_step(self.buffer.sample(self.batch_size), epoch_num=updates,
-                                                        compute_metrics=at_eval and k == n_updates - 1)
+                                                        compute_metrics=at_log and k == n_updates - 1)
                     updates += 1
                     if metrics:
                         update_metrics = metrics
-            if not at_eval:
+            if not at_log:
                 continue
             episodes = self.collector.episodes[n_episodes:]
             n_episodes = len(self.collector.episodes)
             row = dict(env_steps=env_steps, updates=updates, epsilon=epsilon, buffer_size=len(self.buffer),
+                       buffer_bytes=self.buffer.nbytes,
                        steps_per_s=env_steps / (time.time() - t0),
                        **episode_q_metrics(episodes, self.algorithm.discount_timescale_s), **update_metrics)
             for k, v in row.items():
                 self.metrics[k].append(v)
-            self._save(env_steps)
             logger.info(" | ".join(f"{k} = {v:.4g}" if isinstance(v, float) else f"{k} = {v}" for k, v in row.items()))
+            next_log = (env_steps // cfg.log_interval + 1) * cfg.log_interval
+            if not at_eval:
+                self._save_metrics()
+                continue
+            self._save(env_steps)
             if self.evaluator is not None:
                 self._evaluate(env_steps)
             next_eval += cfg.eval_interval
@@ -209,5 +215,9 @@ class OnlineTrainer:
         self.checkpointer.save_periodic(algorithm=self.algorithm, path=self.run_paths.step_checkpoint(env_steps),
                                         epoch=env_steps, val_metrics={}, norm_stats=self.norm_stats)
         self.checkpointer.export_deployment_model(self.algorithm.policy, norm_stats=self.norm_stats)
+        self._save_metrics()
+
+    def _save_metrics(self) -> None:
+        """The training metrics so far."""
         with open(self.run_paths.train_metrics, "wb") as f:
             pickle.dump(dict(self.metrics), f)
