@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from skyway.configs.constants import ZENITH_EL
+from skyway.configs.constants import ZENITH_EL, ZENITH_FIELD_ID
 from skyway.configs.paths import PACKAGED_MODELS_DIR, config_template
 from skyway.data.features.glob_features import get_night_boundaries, global_norm_stats
 from skyway.data.features.normalizations import build_normalizer_kwargs, setup_feature_names
@@ -17,6 +17,7 @@ from skyway.environment.sim_env import IDLE_STEP, SimBlancoEnv
 from skyway.ephemerides import ephemerides
 from skyway.experiment.schema import ActionConstraints, ExperimentConfig, OnlineProgramConfig, load_and_validate
 from skyway.math import units
+from skyway.math.geometry import angular_separation
 from skyway.rl.agent_factory import AgentFactory
 from skyway.survey.definitions import DES_NOMINAL_EXPTIME, DES_NOMINAL_VISITS
 from skyway.survey.profiles import DES
@@ -274,6 +275,44 @@ def test_a_step_into_a_skipped_gap_jumps_to_its_end_and_dt_includes_it(env):
 
     _, info = env.reset(options=dict(start_night=GAP_NIGHT, switch_ts=start + 60.0))
     assert info["timestamp"] == end
+
+
+def _zenith_dead_time(t: float, env, field_id: int) -> float:
+    """Dead time of a slew from the zenith at time t to a field, without a filter change."""
+    zenith = ephemerides.blanco_observer(time=t).radec_of('0', '90')
+    field = env.lookups.fields["ra"][field_id], env.lookups.fields["dec"][field_id]
+    return BLANCO.parameters.dead_time(np.degrees(angular_separation(zenith, field)), False)
+
+
+def _first_valid(env, info) -> tuple[int, int]:
+    return divmod(int(np.flatnonzero(info["action_mask"])[0]), env.nfilters)
+
+
+def test_a_step_that_jumps_a_skipped_gap_parks_the_telescope_at_zenith(env):
+    schedule = _schedule(_fields(50))
+    start, end = _gap(schedule)
+    switch = schedule[schedule["timestamp"] < start]["timestamp"].max() - 10.0
+    _, info = env.reset(options=dict(start_night=GAP_NIGHT, switch_ts=switch))
+    assert info["field_id"] != ZENITH_FIELD_ID
+    _, _, _, _, info = env.step(_command(env, info))
+    assert info["timestamp"] == end
+    assert info["field_id"] == ZENITH_FIELD_ID
+    field_id, filter_idx = _first_valid(env, info)
+    _, _, _, _, info = env.step(_command(env, info, (field_id, filter_idx)))
+    assert info["step_record"]["dead_time"] == pytest.approx(_zenith_dead_time(end, env, field_id))
+
+
+@pytest.mark.parametrize("after_start", [60.0, None])   # switch inside the gap; at its end
+def test_a_reset_after_a_skipped_gap_since_des_last_exposure_starts_at_zenith(env, after_start):
+    schedule = _schedule(_fields(50))
+    start, end = _gap(schedule)
+    switch = end if after_start is None else start + after_start
+    _, info = env.reset(options=dict(start_night=GAP_NIGHT, switch_ts=switch))
+    assert info["timestamp"] == end
+    assert info["field_id"] == ZENITH_FIELD_ID
+    field_id, filter_idx = _first_valid(env, info)
+    _, _, _, _, info = env.step(_command(env, info, (field_id, filter_idx)))
+    assert info["step_record"]["dead_time"] == pytest.approx(_zenith_dead_time(end, env, field_id))
 
 
 def _run(env, info, max_steps=2000):

@@ -124,6 +124,7 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         self._episode_nights: list[str] = []
         self._n_episode_nights = 0
         self._idled = False
+        self._crossed_gap = False
         self._step_reward_terms: dict[str, float] = {}
 
         if cfg.data.condition_forecasters is not None:
@@ -249,7 +250,7 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
             window.window_start if pinned else self._sample_switch_time(rng, start))
         self._switch_snapshot = self._replayed_state(start, switch)
         super()._begin_episode()
-        self._idled = False
+        self._idled = self._crossed_gap = False
         self._idle_until_valid()
 
     def _sample_switch_time(self, rng: np.random.Generator, night: str) -> float:
@@ -279,11 +280,15 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
         depth = np.bincount(ff, weights=self._replay["depth"][:n], minlength=size).reshape(self.nfields, self.nfilters)
         last_visit_ot = np.full(size, np.nan)
         np.fmax.at(last_visit_ot, ff, self._replay["ot"][:n])
-        clock, field_id, filter_idx = switch, ZENITH_FIELD_ID, ZENITH_FILTER_IDX
+        clock, field_id, filter_idx, last_end = switch, ZENITH_FIELD_ID, ZENITH_FILTER_IDX, -np.inf
         if n > 0 and self._x_night[n - 1] == night:
-            clock = max(switch, self._x_t[n - 1] + self._x_exptime[n - 1])
+            last_end = self._x_t[n - 1] + self._x_exptime[n - 1]
+            clock = max(switch, last_end)
             field_id, filter_idx = int(self._x_field[n - 1]), int(self._x_filter[n - 1])
-        return StateSnapshot(timestamp=self._skip(night, clock), field_id=field_id, filter_idx=filter_idx,
+        start = self._skip(night, clock)
+        if any(last_end < b <= start for _, b in self._conditions(night).skipped):   # parked across the gap
+            field_id, filter_idx = ZENITH_FIELD_ID, ZENITH_FILTER_IDX
+        return StateSnapshot(timestamp=start, field_id=field_id, filter_idx=filter_idx,
                              counts_cur=counts, last_visit_ot_cur=last_visit_ot.reshape(self.nfields, self.nfilters),
                              depth_cur=depth)
 
@@ -315,14 +320,14 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
 
     def _advance_after_action(self, action: dict) -> None:
         """Take the exposure, then move the clock forward while no action is valid."""
-        self._idled = False
+        self._idled = self._crossed_gap = False
         super()._advance_after_action(action)
         if not self._replay_mode:
             self._idle_until_valid()
 
     def _idle_until_valid(self) -> None:
         """Advance the clock by IDLE_STEP, jumping skipped gaps and rolling nights, until an action is valid or the
-        episode ends."""
+        episode ends; park the telescope at zenith if the clock jumped a skipped gap since the step or reset."""
         while not (self._update_action_masks().any() or self._episode_terminated() or self._episode_truncated()):
             self._idled = True
             self._ts = self._skip_downtime(self._ts + IDLE_STEP)
@@ -332,14 +337,20 @@ class SimBlancoEnv(BaseBlancoOfflineEnv):
                     self._is_new_night = True
                 else:
                     self._ts = self._night_end_ts
+        if self._crossed_gap:
+            self._apply_state_snapshot(StateSnapshot(timestamp=self._ts))
 
     def _state_timestamp(self) -> float:
         """The clock after idling, else the base env's state time."""
         return self._ts if self._idled else super()._state_timestamp()
 
     def _skip_downtime(self, ts: float) -> float:
-        """Jump to the end of the timeline's skipped gap holding ts; no jump in replay mode."""
-        return ts if self._replay_mode else self._skip(self._episode_nights[self._night_idx], ts)
+        """Jump to the end of the timeline's skipped gap holding ts, and record the jump; no jump in replay mode."""
+        if self._replay_mode:
+            return ts
+        t = self._skip(self._episode_nights[self._night_idx], ts)
+        self._crossed_gap |= t != ts
+        return t
 
     def _record_visit(self, field_id: int, filter_idx: int = None) -> None:
         """Count the visit and accrue the exposure's depth under the stage's truth."""
